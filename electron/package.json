@@ -15,7 +15,7 @@
   },
   "build": {
     "appId": "com.orbitbreach.game",
-    "productName": "Orbit Breach",
+    "productName": "Behind US",
     "directories": {
       "output": "../release"
     },
@@ -44,13 +44,13 @@
       ]
     },
     "nsis": {
-      "artifactName": "Orbit-Breach-${version}-Setup.${ext}",
+      "artifactName": "Behind-US-${version}-Setup.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
     },
     "portable": {
-      "artifactName": "Orbit-Breach-${version}-Portable.${ext}"
+      "artifactName": "Behind-US-${version}-Portable.${ext}"
     }
   }
 }

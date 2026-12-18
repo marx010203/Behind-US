@@ -45,8 +45,8 @@ function walk(currentDir) {
 walk(distDir);
 
 const manifest = {
-  appName: 'Orbit Breach',
-  version: process.env.BUILD_VERSION || pkg.version || '1.0.0',
+  appName: 'Behind US',
+  version: process.env.BUILD_VERSION || '1.0.0',
   commit: process.env.GITHUB_SHA ? process.env.GITHUB_SHA.slice(0, 7) : 'local',
   builtAt: new Date().toISOString(),
   totalBytes,

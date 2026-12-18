@@ -116,10 +116,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl md:text-4xl font-extrabold tracking-tight text-slate-50">
-            Orbit Breach
+            Behind US
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Online & Hotspot LAN Multiplayer · Real-Time Crew Rooms
+            Online & Hotspot LAN Multiplayer · MARX GAMES · v1.0
           </p>
         </div>
 

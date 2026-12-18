@@ -25,7 +25,7 @@ export interface CrewmateRig {
   shieldMesh: THREE.Mesh;
   suitMat: THREE.MeshStandardMaterial;
   packMat: THREE.MeshStandardMaterial;
-  visorMat: THREE.MeshPhysicalMaterial;
+  visorMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
 }
 
 export function buildPetMesh(petId: PetId, suit: SuitColor): THREE.Group {
@@ -307,7 +307,7 @@ export function applyRigAppearance(
 export function createCrewmateMesh(
   suit: SuitColor,
   shadowTexture: THREE.Texture,
-  isSoftwareGl: boolean
+  isLowPower: boolean
 ): CrewmateRig {
   const group = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -332,15 +332,23 @@ export function createCrewmateMesh(
   });
   packMat.color.multiplyScalar(0.84);
 
-  const visorMat = new THREE.MeshPhysicalMaterial({
-    color: suit.visorTint,
-    roughness: 0.08,
-    metalness: 0.15,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    emissive: suit.visorTint,
-    emissiveIntensity: 0.14,
-  });
+  const visorMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial = isLowPower
+    ? new THREE.MeshStandardMaterial({
+        color: suit.visorTint,
+        roughness: 0.12,
+        metalness: 0.35,
+        emissive: suit.visorTint,
+        emissiveIntensity: 0.22,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: suit.visorTint,
+        roughness: 0.08,
+        metalness: 0.15,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        emissive: suit.visorTint,
+        emissiveIntensity: 0.14,
+      });
 
   // 1. Primary Silhouette: LatheGeometry rounded bean torso (grounded above legs)
   const profilePoints = [
@@ -353,10 +361,10 @@ export function createCrewmateMesh(
     new THREE.Vector2(0.14, 1.68),
     new THREE.Vector2(0.0, 1.71),
   ];
-  const torsoGeo = new THREE.LatheGeometry(profilePoints, 24);
+  const torsoGeo = new THREE.LatheGeometry(profilePoints, isLowPower ? 14 : 24);
   torsoGeo.scale(1.0, 1.0, 0.88);
   const torsoMesh = new THREE.Mesh(torsoGeo, suitMat);
-  torsoMesh.castShadow = !isSoftwareGl;
+  torsoMesh.castShadow = !isLowPower;
   torsoMesh.receiveShadow = true;
   bodyGroup.add(torsoMesh);
 
@@ -367,7 +375,7 @@ export function createCrewmateMesh(
   bodyGroup.add(bezelMesh);
 
   // 3. Curved Glossy Visor Glass
-  const visorGeo = new THREE.CapsuleGeometry(0.13, 0.30, 8, 16);
+  const visorGeo = new THREE.CapsuleGeometry(0.13, 0.30, isLowPower ? 5 : 8, isLowPower ? 10 : 16);
   visorGeo.rotateZ(Math.PI / 2);
   visorGeo.scale(1.0, 1.0, 0.65);
   const visorMesh = new THREE.Mesh(visorGeo, visorMat);
@@ -378,10 +386,10 @@ export function createCrewmateMesh(
   const packGeo = new THREE.BoxGeometry(0.48, 0.68, 0.24);
   const packMesh = new THREE.Mesh(packGeo, packMat);
   packMesh.position.set(0, 0.92, -0.39);
-  packMesh.castShadow = !isSoftwareGl;
+  packMesh.castShadow = !isLowPower;
   bodyGroup.add(packMesh);
 
-  const tankCapGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.1, 14);
+  const tankCapGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.1, 12);
   const capL = new THREE.Mesh(tankCapGeo, trimMat);
   capL.position.set(-0.12, 1.30, -0.39);
   const capR = new THREE.Mesh(tankCapGeo, trimMat);
@@ -399,16 +407,16 @@ export function createCrewmateMesh(
     const legPivot = new THREE.Group();
     legPivot.position.set(sideX, 0.42, 0);
 
-    const thighGeo = new THREE.CylinderGeometry(0.135, 0.125, 0.34, 14);
+    const thighGeo = new THREE.CylinderGeometry(0.135, 0.125, 0.34, 12);
     const thigh = new THREE.Mesh(thighGeo, suitMat);
     thigh.position.set(0, -0.17, 0);
-    thigh.castShadow = !isSoftwareGl;
+    thigh.castShadow = !isLowPower;
     legPivot.add(thigh);
 
     const bootGeo = new THREE.BoxGeometry(0.24, 0.14, 0.32);
     const boot = new THREE.Mesh(bootGeo, trimMat);
     boot.position.set(0, -0.35, 0.04);
-    boot.castShadow = !isSoftwareGl;
+    boot.castShadow = !isLowPower;
     legPivot.add(boot);
 
     return legPivot;
@@ -753,14 +761,22 @@ export function buildStationScene(
   // Protective glass cover
   const glassDome = new THREE.Mesh(
     new THREE.CylinderGeometry(0.54, 0.54, 0.34, 16),
-    new THREE.MeshPhysicalMaterial({
-      color: 0xe0f2fe,
-      transparent: true,
-      opacity: 0.32,
-      roughness: 0.08,
-      clearcoat: 1.0,
-      depthWrite: false,
-    })
+    isLowPower
+      ? new THREE.MeshStandardMaterial({
+          color: 0xe0f2fe,
+          transparent: true,
+          opacity: 0.32,
+          roughness: 0.12,
+          depthWrite: false,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xe0f2fe,
+          transparent: true,
+          opacity: 0.32,
+          roughness: 0.08,
+          clearcoat: 1.0,
+          depthWrite: false,
+        })
   );
   glassDome.position.y = 1.32;
   tableGroup.add(glassDome);
@@ -963,14 +979,22 @@ export function buildStationScene(
 
   const mirrorGlass = new THREE.Mesh(
     new THREE.BoxGeometry(1.5, 1.75, 0.08),
-    new THREE.MeshPhysicalMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.38,
-      roughness: 0.08,
-      metalness: 0.65,
-      clearcoat: 1.0,
-    })
+    isLowPower
+      ? new THREE.MeshStandardMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.45,
+          roughness: 0.15,
+          metalness: 0.55,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.38,
+          roughness: 0.08,
+          metalness: 0.65,
+          clearcoat: 1.0,
+        })
   );
   mirrorGlass.position.set(0, 1.32, 0.44);
   wardrobeGroup.add(mirrorGlass);
@@ -1040,13 +1064,6 @@ export function buildStationScene(
       lightPanel.rotation.x = Math.PI / 2;
       lightPanel.position.set(cx, 3.71, cz);
       stationGroup.add(lightPanel);
-
-      // Perimeter architectural ceiling beam along wall tops (leaves center clear for camera)
-      const beamN = new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, 0.45), trussMat);
-      beamN.position.set(cx, 3.62, zone.minZ + 0.25);
-      const beamS = new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, 0.45), trussMat);
-      beamS.position.set(cx, 3.62, zone.maxZ - 0.25);
-      stationGroup.add(beamN, beamS);
     }
   }
 

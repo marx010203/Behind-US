@@ -15,7 +15,6 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
   onOpenUpdates,
   onClose,
 }) => {
-  const isDesktop = Boolean(window.orbitUpdater?.isDesktop);
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-4">
@@ -179,7 +178,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
             </div>
           </div>
 
-          {isDesktop && onOpenUpdates && (
+          {onOpenUpdates && (
             <button
               type="button"
               onClick={() => {

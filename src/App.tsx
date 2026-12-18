@@ -13,7 +13,7 @@ import { QuitModal } from './components/QuitModal';
 import { SplashScreen } from './components/SplashScreen';
 import { StationMapModal } from './components/StationMapModal';
 import { TaskModal } from './components/TaskModal';
-import { DeltaDiff, UpdateModal } from './components/UpdateModal';
+import { DeltaDiff, UpdateModal, checkRemoteDeltaForMobileOrWeb } from './components/UpdateModal';
 import { WardrobeModal } from './components/WardrobeModal';
 import { ThirdPersonEngine } from './game/ThirdPersonEngine';
 import { generateAiMeetingChat } from './game/ai';
@@ -252,17 +252,28 @@ export default function App() {
   }, [mapOpen]);
 
   useEffect(() => {
+    engineRef.current?.setPaused(showSplash);
+  }, [showSplash]);
+
+  useEffect(() => {
     const updater = window.orbitUpdater;
-    if (!updater?.isDesktop) return;
 
     const checkQuietly = () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      updater
-        .checkForUpdates()
-        .then((diff) => {
-          setAvailableUpdate(diff.hasUpdate ? diff : null);
-        })
-        .catch(() => {});
+      if (updater?.isDesktop) {
+        updater
+          .checkForUpdates()
+          .then((diff) => {
+            setAvailableUpdate(diff.hasUpdate ? diff : null);
+          })
+          .catch(() => {});
+      } else {
+        checkRemoteDeltaForMobileOrWeb()
+          .then((diff) => {
+            setAvailableUpdate(diff.hasUpdate ? diff : null);
+          })
+          .catch(() => {});
+      }
     };
 
     checkQuietly();
@@ -346,6 +357,7 @@ export default function App() {
       initialSaved.petId
     );
     engine.applyOptions(loadSavedOptions());
+    engine.setPaused(true);
 
     engineRef.current = engine;
 

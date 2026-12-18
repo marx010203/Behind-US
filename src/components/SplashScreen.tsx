@@ -148,7 +148,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onContinue }) => {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-left">
                 <div className="font-display text-base font-bold tracking-wide text-slate-100 sm:text-lg">
-                  ORBIT BREACH
+                  BEHIND US
                 </div>
                 <div className="text-xs text-slate-400">
                   3D Social Deduction · Version 1.0

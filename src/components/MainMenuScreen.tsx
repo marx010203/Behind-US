@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { getLevelProgress } from '../game/profile';
 import { PlayerProfile } from '../game/types';
-import { DeltaDiff, formatBytes } from './UpdateModal';
+import { DeltaDiff } from './UpdateModal';
 
 interface MainMenuScreenProps {
   playerName: string;
@@ -40,7 +40,6 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
   const changedCount = availableUpdate
     ? availableUpdate.added.length + availableUpdate.modified.length
     : 0;
-  const isDesktop = Boolean(window.orbitUpdater?.isDesktop);
   const levelInfo = getLevelProgress(profile.exp);
 
   return (
@@ -54,7 +53,7 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
             <span className="font-mono-num text-cyan-300">VERSION 1.0</span>
           </div>
           <h1 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-slate-50">
-            Orbit Breach
+            Behind US
           </h1>
           <p className="mt-1.5 text-sm text-slate-400">
             3D Social Deduction · Orbital Station Skeld-9 · Crewmate {playerName}
@@ -81,28 +80,28 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
             </div>
           </div>
 
-          {isDesktop && (
-            <button
-              type="button"
-              onClick={onOpenUpdates}
-              className={`pointer-events-auto flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                hasUpdate
-                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30 shadow-lg'
-                  : 'border-slate-700 bg-[#0b111e]/95 text-slate-200 hover:border-slate-500'
-              }`}
-            >
-              {hasUpdate ? (
-                <Download className="h-4 w-4 text-emerald-400" />
-              ) : (
-                <FolderSync className="h-4 w-4 text-cyan-400" />
-              )}
-              <span>
-                {hasUpdate && availableUpdate
-                  ? `Update Available · ${changedCount} file${changedCount === 1 ? '' : 's'} (${formatBytes(availableUpdate.downloadBytes)})`
-                  : 'Updates'}
-              </span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenUpdates}
+            className={`pointer-events-auto flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              hasUpdate
+                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30 shadow-lg'
+                : 'border-slate-700 bg-[#0b111e]/95 text-slate-200 hover:border-slate-500'
+            }`}
+          >
+            {hasUpdate ? (
+              <Download className="h-4 w-4 text-emerald-400" />
+            ) : (
+              <FolderSync className="h-4 w-4 text-cyan-400" />
+            )}
+            <span>
+              {hasUpdate && availableUpdate
+                ? changedCount > 0
+                  ? `Update Available · ${changedCount} file${changedCount === 1 ? '' : 's'}`
+                  : `Update Available · v${availableUpdate.remoteVersion}`
+                : 'Updates'}
+            </span>
+          </button>
         </div>
       </div>
 

@@ -117,13 +117,13 @@ jobs:
       - name: Prepare APK artifact
         run: |
           mkdir -p release-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/Orbit-Breach-Android.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/Behind-US-Android.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Orbit-Breach-Android-APK
-          path: release-apk/Orbit-Breach-Android.apk
+          name: Behind-US-Android-APK
+          path: release-apk/Behind-US-Android.apk
 
   publish-release:
     needs: [build-windows-and-delta, build-android-apk]
@@ -139,18 +139,18 @@ jobs:
       - name: Download Android APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: Orbit-Breach-Android-APK
+          name: Behind-US-Android-APK
           path: release-assets
 
       - name: Create or Update GitHub Release with EXE & APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-exe
-          name: Orbit Breach (Windows EXE & Android APK)
+          name: Behind US v1.0 (Windows EXE & Android APK)
           body: |
-            Official builds of **Orbit Breach**:
-            - **Windows**: `Orbit-Breach-*-Setup.exe` & `Orbit-Breach-*-Portable.exe` (with automatic incremental delta updates)
-            - **Android**: `Orbit-Breach-Android.apk` (install directly on Android devices)
+            Official builds of **Behind US (MARX GAMES · v1.0)**:
+            - **Windows**: `Behind-US-*-Setup.exe` & `Behind-US-*-Portable.exe` (with automatic incremental delta updates)
+            - **Android**: `Behind-US-Android.apk` (with in-game update notifications)
           files: |
             release-assets/*
           prerelease: false

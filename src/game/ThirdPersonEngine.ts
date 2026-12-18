@@ -102,6 +102,7 @@ export class ThirdPersonEngine {
   private clock = new THREE.Clock();
   private frameId = 0;
   private disposed = false;
+  private paused = false;
 
   // Lighting refs for Sabotage dimming
   private keyLight!: THREE.DirectionalLight;
@@ -188,7 +189,7 @@ export class ThirdPersonEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl || this.isMobileDevice ? 1 : Math.min(window.devicePixelRatio, 1.75)
+      this.isSoftwareGl ? 1 : this.isMobileDevice ? 0.88 : Math.min(window.devicePixelRatio, 1.75)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isMobileDevice;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -288,9 +289,9 @@ export class ThirdPersonEngine {
       this.lobbyPreviewRig = createCrewmateMesh(
         suit,
         this.textures.contactShadow,
-        this.isSoftwareGl
+        this.isSoftwareGl || this.isMobileDevice
       );
-      this.lobbyPreviewRig.group.position.set(0, 0, 5.2);
+      this.lobbyPreviewRig.group.position.set(1.8, 0, 4.3);
       this.scene.add(this.lobbyPreviewRig.group);
     }
     applyRigAppearance(this.lobbyPreviewRig, suit, hatId, outfitId, petId);
@@ -357,9 +358,16 @@ export class ThirdPersonEngine {
         high
           ? Math.min(window.devicePixelRatio, 1.75)
           : this.isMobileDevice
-            ? 1
+            ? 0.88
             : Math.min(window.devicePixelRatio, 1.2)
       );
+    }
+  }
+
+  public setPaused(paused: boolean) {
+    this.paused = paused;
+    if (!paused) {
+      this.clock.getDelta();
     }
   }
 
@@ -550,7 +558,7 @@ export class ThirdPersonEngine {
       const rig = createCrewmateMesh(
         actor.color,
         this.textures.contactShadow,
-        this.isSoftwareGl
+        this.isSoftwareGl || this.isMobileDevice
       );
       applyRigAppearance(rig, actor.color, actor.hatId, actor.outfitId, actor.petId);
       rig.group.position.set(actor.x, 0, actor.z);
@@ -726,7 +734,7 @@ export class ThirdPersonEngine {
         const rig = createCrewmateMesh(
           displaySuit,
           this.textures.contactShadow,
-          this.isSoftwareGl
+          this.isSoftwareGl || this.isMobileDevice
         );
         rig.group.position.set(actor.x, 0, actor.z);
         applyRigAppearance(rig, displaySuit, displayHatId, displayOutfitId, actor.petId);
@@ -1582,14 +1590,14 @@ export class ThirdPersonEngine {
 
   private updateCamera(dt: number) {
     if (this.phase === 'lobby') {
-      // Orbit showcase around lobby preview character & Cafeteria
-      const t = this.elapsedTime * 0.28;
-      const rx = Math.sin(t) * 8.5;
-      const rz = 5.2 + Math.cos(t) * 6.5;
-      this.camera.position.set(rx, 4.2, rz);
-      this.camera.lookAt(0, 1.1, 4.4);
+      // Position camera cleanly INSIDE brightly lit Cafeteria (no outside walls/roof boxes blocking Main Menu)
+      const t = this.elapsedTime * 0.25;
+      const rx = 1.6 + Math.sin(t) * 2.1;
+      const rz = 7.3 + Math.cos(t) * 0.65;
+      this.camera.position.set(rx, 2.05, rz);
+      this.camera.lookAt(0.5, 1.05, 2.6);
       if (this.lobbyPreviewRig) {
-        this.lobbyPreviewRig.group.rotation.y = Math.sin(t * 0.7) * 0.5;
+        this.lobbyPreviewRig.group.rotation.y = Math.sin(t * 0.8) * 0.42;
       }
       return;
     }
@@ -1630,9 +1638,15 @@ export class ThirdPersonEngine {
     if (this.disposed) return;
 
     const dt = Math.min(0.05, this.clock.getDelta());
-    this.elapsedTime += dt;
+    if (!this.paused && !document.hidden) {
+      this.elapsedTime += dt;
 
-    if (this.phase === 'playing' || (this.mode === 'multiplayer' && this.phase === 'task_modal')) {
+      if (this.phase === 'playing' || (this.mode === 'multiplayer' && this.phase === 'task_modal')) {
+        // handled below
+      }
+    }
+
+    if (!this.paused && !document.hidden && (this.phase === 'playing' || (this.mode === 'multiplayer' && this.phase === 'task_modal'))) {
       const p = this.getPlayer();
       if (this.mode === 'singleplayer') {
         if (p && p.killCooldown > 0) {
@@ -1727,10 +1741,11 @@ export class ThirdPersonEngine {
       }
     }
 
-    this.updateLightingAndProps(dt);
-    this.updateCamera(dt);
-
-    this.renderer.render(this.scene, this.camera);
+    if (!this.paused && !document.hidden) {
+      this.updateLightingAndProps(dt);
+      this.updateCamera(dt);
+      this.renderer.render(this.scene, this.camera);
+    }
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
@@ -1841,7 +1856,7 @@ export class ThirdPersonEngine {
         : high
           ? Math.min(window.devicePixelRatio, 1.75)
           : this.isMobileDevice
-            ? 1
+            ? 0.88
             : Math.min(window.devicePixelRatio, 1.2)
     );
   }

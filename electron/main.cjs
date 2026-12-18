@@ -276,7 +276,7 @@ function createWindow() {
     minHeight: 620,
     backgroundColor: '#04070e',
     autoHideMenuBar: true,
-    title: 'Orbit Breach',
+    title: 'Behind US',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

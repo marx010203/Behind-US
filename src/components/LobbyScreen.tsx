@@ -61,10 +61,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl md:text-4xl font-extrabold tracking-tight text-slate-50">
-            Orbit Breach
+            Behind US
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            3D Third-Person Social Deduction · Orbital Station Skeld-9
+            MARX GAMES · 3D Social Deduction · Version 1.0
           </p>
         </div>
 
