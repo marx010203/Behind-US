@@ -237,6 +237,8 @@ export const VENTS: VentNode[] = [
 
 export const EMERGENCY_BUTTON_POS = { x: 0, z: 0, radius: 4.1 };
 
+export const WARDROBE_POS = { x: -6.8, z: -6.8, radius: 3.1 };
+
 export const SABOTAGE_FIX_PANELS = {
   lights: { x: 11.5, z: 14.5, roomName: 'Electrical' },
   reactor: { x: -33.0, z: 4.8, roomName: 'Reactor' },

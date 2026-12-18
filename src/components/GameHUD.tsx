@@ -100,16 +100,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     hud.playerAlive &&
     !hud.playerInVent &&
     (Boolean(hud.prompts.nearSabotageFix) ||
+      hud.prompts.nearWardrobe ||
       (Boolean(hud.prompts.nearestTask) && !isImpostor) ||
       (hud.prompts.nearEmergencyButton && hud.emergencyCooldown <= 0 && !hud.sabotage.type));
 
   const useLabel = hud.prompts.nearSabotageFix
     ? `Fix ${hud.prompts.nearSabotageFix === 'lights' ? 'Lights' : 'Reactor'}`
-    : hud.prompts.nearestTask && !isImpostor
-      ? hud.prompts.nearestTask.title
-      : hud.prompts.nearEmergencyButton
-        ? 'Meeting'
-        : 'Use';
+    : hud.prompts.nearWardrobe
+      ? 'Wardrobe'
+      : hud.prompts.nearestTask && !isImpostor
+        ? hud.prompts.nearestTask.title
+        : hud.prompts.nearEmergencyButton
+          ? 'Meeting'
+          : 'Use';
 
   const canReport = hud.playerAlive && !hud.playerInVent && Boolean(hud.prompts.nearestBody);
   const canKill =

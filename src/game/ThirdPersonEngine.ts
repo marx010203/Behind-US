@@ -7,6 +7,7 @@ import {
   SABOTAGE_FIX_PANELS,
   TASK_STATIONS,
   VENTS,
+  WARDROBE_POS,
   clampCameraToWalls,
   getRoomAt,
   hasLineOfSight,
@@ -15,6 +16,7 @@ import {
 import {
   CrewmateRig,
   StationSceneObjects,
+  applyRigAppearance,
   buildStationScene,
   createCrewmateMesh,
   createDeadBodyMesh,
@@ -24,8 +26,12 @@ import {
   CrewActor,
   DeadBody,
   GamePhase,
+  HATS,
+  HatId,
   HudSnapshot,
   LobbyConfig,
+  OUTFITS,
+  OutfitId,
   ProximityPrompt,
   Role,
   SUIT_COLORS,
@@ -54,6 +60,7 @@ const BOT_NAMES = [
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onOpenTask: (taskId: string) => void;
+  onOpenWardrobe: () => void;
   onTriggerMeeting: (
     reason: 'emergency' | 'body',
     caller: CrewActor,
@@ -85,6 +92,8 @@ export class ThirdPersonEngine {
   private bodyMeshes = new Map<string, THREE.Group>();
   private lobbyPreviewRig: CrewmateRig | null = null;
   private lobbyPreviewColorId = 'crimson';
+  private lobbyPreviewHatId: HatId = 'none';
+  private lobbyPreviewOutfitId: OutfitId = 'standard';
 
   // Game State
   public phase: GamePhase = 'lobby';
@@ -223,20 +232,58 @@ export class ThirdPersonEngine {
     this.tick();
   }
 
-  public rebuildLobbyPreview(colorId: string) {
+  public rebuildLobbyPreview(
+    colorId: string,
+    hatId: HatId = this.lobbyPreviewHatId,
+    outfitId: OutfitId = this.lobbyPreviewOutfitId
+  ) {
     this.lobbyPreviewColorId = colorId;
-    if (this.lobbyPreviewRig) {
-      this.scene.remove(this.lobbyPreviewRig.group);
-    }
+    this.lobbyPreviewHatId = hatId;
+    this.lobbyPreviewOutfitId = outfitId;
+
     const suit = SUIT_COLORS.find((c) => c.id === colorId) ?? SUIT_COLORS[0];
-    this.lobbyPreviewRig = createCrewmateMesh(
-      suit,
-      this.textures.contactShadow,
-      this.isSoftwareGl
-    );
-    this.lobbyPreviewRig.group.position.set(0, 0, 5.2);
+    if (!this.lobbyPreviewRig) {
+      this.lobbyPreviewRig = createCrewmateMesh(
+        suit,
+        this.textures.contactShadow,
+        this.isSoftwareGl
+      );
+      this.lobbyPreviewRig.group.position.set(0, 0, 5.2);
+      this.scene.add(this.lobbyPreviewRig.group);
+    }
+    applyRigAppearance(this.lobbyPreviewRig, suit, hatId, outfitId);
     this.lobbyPreviewRig.group.visible = this.phase === 'lobby';
-    this.scene.add(this.lobbyPreviewRig.group);
+  }
+
+  public updatePlayerAppearance(
+    colorId: string,
+    hatId: HatId,
+    outfitId: OutfitId
+  ) {
+    const suit = SUIT_COLORS.find((c) => c.id === colorId) ?? SUIT_COLORS[0];
+    this.lobbyPreviewColorId = colorId;
+    this.lobbyPreviewHatId = hatId;
+    this.lobbyPreviewOutfitId = outfitId;
+
+    if (this.phase === 'lobby') {
+      this.rebuildLobbyPreview(colorId, hatId, outfitId);
+      return;
+    }
+
+    const p = this.getPlayer();
+    if (!p) return;
+    p.color = suit;
+    p.hatId = hatId;
+    p.outfitId = outfitId;
+
+    const rig = this.actorRigs.get(p.id);
+    if (rig) {
+      applyRigAppearance(rig, suit, hatId, outfitId);
+      if (p.role === 'impostor') {
+        (rig.ringMesh.material as THREE.MeshBasicMaterial).color.setHex(0xef4444);
+      }
+    }
+    this.emitHud();
   }
 
   public startGame(config: LobbyConfig) {
@@ -300,6 +347,8 @@ export class ThirdPersonEngine {
       id: 'player',
       name: config.playerName.trim() || 'Commander',
       color: playerColor,
+      hatId: config.playerHatId,
+      outfitId: config.playerOutfitId,
       role: playerRole,
       alive: true,
       isPlayer: true,
@@ -325,7 +374,9 @@ export class ThirdPersonEngine {
     };
     this.actors.push(playerActor);
 
-    // Create AI Bots
+    // Create AI Bots with varied hats and outfits
+    const botHatPool = HATS.map((h) => h.id);
+    const botOutfitPool = OUTFITS.map((o) => o.id);
     for (let i = 0; i < botCount; i++) {
       const ang = (i + 1) * spawnAngleStep;
       const role = botRoles[i];
@@ -333,6 +384,8 @@ export class ThirdPersonEngine {
         id: `bot_${i}`,
         name: botNames[i % botNames.length],
         color: remainingColors[i % remainingColors.length],
+        hatId: botHatPool[Math.floor(Math.random() * botHatPool.length)],
+        outfitId: botOutfitPool[Math.floor(Math.random() * botOutfitPool.length)],
         role,
         alive: true,
         isPlayer: false,
@@ -367,6 +420,7 @@ export class ThirdPersonEngine {
         this.textures.contactShadow,
         this.isSoftwareGl
       );
+      applyRigAppearance(rig, actor.color, actor.hatId, actor.outfitId);
       rig.group.position.set(actor.x, 0, actor.z);
       rig.group.rotation.y = actor.rotationY;
       // Show subtle impostor red ring only if player is impostor and actor is teammate
@@ -409,7 +463,11 @@ export class ThirdPersonEngine {
     this.bodies = [];
     this.sabotage = { type: null, timer: 0, fixedByPlayer: false };
     this.phase = 'lobby';
-    this.rebuildLobbyPreview(this.lobbyPreviewColorId);
+    this.rebuildLobbyPreview(
+      this.lobbyPreviewColorId,
+      this.lobbyPreviewHatId,
+      this.lobbyPreviewOutfitId
+    );
     this.emitHud();
   }
 
@@ -525,6 +583,13 @@ export class ThirdPersonEngine {
 
     if (prompts.nearSabotageFix) {
       this.fixSabotage(p);
+      return;
+    }
+    if (prompts.nearWardrobe) {
+      soundEngine.playClick();
+      this.phase = 'task_modal';
+      this.callbacks.onOpenWardrobe();
+      this.emitHud();
       return;
     }
     if (prompts.nearestTask && p.role === 'crewmate') {
@@ -772,6 +837,12 @@ export class ThirdPersonEngine {
     );
     const nearEmergencyButton = p.alive && distToTable < EMERGENCY_BUTTON_POS.radius;
 
+    const distToWardrobe = Math.hypot(
+      p.x - WARDROBE_POS.x,
+      p.z - WARDROBE_POS.z
+    );
+    const nearWardrobe = p.alive && distToWardrobe < WARDROBE_POS.radius;
+
     let nearSabotageFix: SabotageType = null;
     if (p.alive && this.sabotage.type) {
       const targetPanel = SABOTAGE_FIX_PANELS[this.sabotage.type];
@@ -786,6 +857,7 @@ export class ThirdPersonEngine {
       nearestVictim,
       nearestVent,
       nearEmergencyButton,
+      nearWardrobe,
       nearSabotageFix,
     };
   }
@@ -1083,6 +1155,7 @@ export class ThirdPersonEngine {
           nearestVictim: null,
           nearestVent: null,
           nearEmergencyButton: false,
+          nearWardrobe: false,
           nearSabotageFix: null,
         };
 
@@ -1121,6 +1194,8 @@ export class ThirdPersonEngine {
         id: a.id,
         name: a.name,
         color: a.color,
+        hatId: a.hatId,
+        outfitId: a.outfitId,
         alive: a.alive,
         role: a.role,
         isPlayer: a.isPlayer,

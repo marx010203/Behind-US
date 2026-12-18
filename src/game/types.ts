@@ -105,10 +105,56 @@ export interface SightingMemory {
   suspicious?: boolean;
 }
 
+export type HatId =
+  | 'none'
+  | 'cap'
+  | 'crown'
+  | 'beanie'
+  | 'tophat'
+  | 'halo'
+  | 'horns'
+  | 'antenna';
+
+export type OutfitId =
+  | 'standard'
+  | 'tuxedo'
+  | 'labcoat'
+  | 'armor'
+  | 'captain'
+  | 'hoodie';
+
+export interface CosmeticOption<T extends string> {
+  id: T;
+  name: string;
+  accent: string;
+}
+
+export const HATS: CosmeticOption<HatId>[] = [
+  { id: 'none', name: 'No Hat', accent: '#64748b' },
+  { id: 'cap', name: 'Officer Cap', accent: '#3b82f6' },
+  { id: 'crown', name: 'Royal Crown', accent: '#facc15' },
+  { id: 'beanie', name: 'Space Beanie', accent: '#f97316' },
+  { id: 'tophat', name: 'Top Hat', accent: '#ef4444' },
+  { id: 'halo', name: 'Orbital Halo', accent: '#22d3ee' },
+  { id: 'horns', name: 'Imp Horns', accent: '#be123c' },
+  { id: 'antenna', name: 'Radar Dish', accent: '#10b981' },
+];
+
+export const OUTFITS: CosmeticOption<OutfitId>[] = [
+  { id: 'standard', name: 'EVA Standard', accent: '#64748b' },
+  { id: 'tuxedo', name: 'Formal Tuxedo', accent: '#e2e8f0' },
+  { id: 'labcoat', name: 'MedBay Coat', accent: '#f8fafc' },
+  { id: 'armor', name: 'Tactical Armor', accent: '#38bdf8' },
+  { id: 'captain', name: 'Fleet Admiral', accent: '#eab308' },
+  { id: 'hoodie', name: 'Crew Vest', accent: '#f97316' },
+];
+
 export interface CrewActor {
   id: string;
   name: string;
   color: SuitColor;
+  hatId: HatId;
+  outfitId: OutfitId;
   role: Role;
   alive: boolean;
   isPlayer: boolean;
@@ -183,12 +229,15 @@ export interface ProximityPrompt {
   nearestVictim: CrewActor | null;
   nearestVent: VentNode | null;
   nearEmergencyButton: boolean;
+  nearWardrobe: boolean;
   nearSabotageFix: SabotageType;
 }
 
 export interface LobbyConfig {
   playerName: string;
   playerColorId: string;
+  playerHatId: HatId;
+  playerOutfitId: OutfitId;
   preferredRole: 'random' | 'crewmate' | 'impostor';
   totalPlayers: number; // 6 to 9
   impostorCount: number; // 1 or 2
@@ -213,6 +262,8 @@ export interface HudSnapshot {
     id: string;
     name: string;
     color: SuitColor;
+    hatId: HatId;
+    outfitId: OutfitId;
     alive: boolean;
     role: Role;
     isPlayer: boolean;

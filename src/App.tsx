@@ -5,28 +5,82 @@ import { LobbyScreen } from './components/LobbyScreen';
 import { MeetingModal } from './components/MeetingModal';
 import { TaskModal } from './components/TaskModal';
 import { DeltaDiff, UpdateModal } from './components/UpdateModal';
+import { WardrobeModal } from './components/WardrobeModal';
 import { ThirdPersonEngine } from './game/ThirdPersonEngine';
 import { generateAiMeetingChat } from './game/ai';
 import { soundEngine } from './game/audio';
 import { TASK_STATIONS } from './game/mapData';
 import {
+  HATS,
+  HatId,
   HudSnapshot,
   LobbyConfig,
   MeetingState,
+  OUTFITS,
+  OutfitId,
   Role,
+  SUIT_COLORS,
   TaskStation,
 } from './game/types';
+
+const APPEARANCE_STORAGE_KEY = 'orbit_breach_appearance_v1';
+
+function loadSavedAppearance(): {
+  colorId: string;
+  hatId: HatId;
+  outfitId: OutfitId;
+} {
+  try {
+    const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<{
+        colorId: string;
+        hatId: HatId;
+        outfitId: OutfitId;
+      }>;
+      const colorId = SUIT_COLORS.some((c) => c.id === parsed.colorId)
+        ? (parsed.colorId as string)
+        : 'crimson';
+      const hatId = HATS.some((h) => h.id === parsed.hatId)
+        ? (parsed.hatId as HatId)
+        : 'none';
+      const outfitId = OUTFITS.some((o) => o.id === parsed.outfitId)
+        ? (parsed.outfitId as OutfitId)
+        : 'standard';
+      return { colorId, hatId, outfitId };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { colorId: 'crimson', hatId: 'none', outfitId: 'standard' };
+}
+
+function saveAppearance(colorId: string, hatId: HatId, outfitId: OutfitId) {
+  try {
+    localStorage.setItem(
+      APPEARANCE_STORAGE_KEY,
+      JSON.stringify({ colorId, hatId, outfitId })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ThirdPersonEngine | null>(null);
 
-  const [lobbyConfig, setLobbyConfig] = useState<LobbyConfig>({
-    playerName: 'Commander',
-    playerColorId: 'crimson',
-    preferredRole: 'random',
-    totalPlayers: 7,
-    impostorCount: 1,
+  const [lobbyConfig, setLobbyConfig] = useState<LobbyConfig>(() => {
+    const saved = loadSavedAppearance();
+    return {
+      playerName: 'Commander',
+      playerColorId: saved.colorId,
+      playerHatId: saved.hatId,
+      playerOutfitId: saved.outfitId,
+      preferredRole: 'random',
+      totalPlayers: 7,
+      impostorCount: 1,
+    };
   });
 
   const [hud, setHud] = useState<HudSnapshot | null>(null);
@@ -37,6 +91,7 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<DeltaDiff | null>(null);
 
   useEffect(() => {
@@ -73,7 +128,12 @@ export default function App() {
       },
       onOpenTask: (taskId) => {
         const station = TASK_STATIONS.find((t) => t.id === taskId) ?? null;
+        setWardrobeOpen(false);
         setActiveTask(station);
+      },
+      onOpenWardrobe: () => {
+        setActiveTask(null);
+        setWardrobeOpen(true);
       },
       onTriggerMeeting: (reason, caller, body) => {
         const initialMeeting: MeetingState = {
@@ -91,14 +151,23 @@ export default function App() {
         };
         initialMeeting.chat = generateAiMeetingChat(engine.actors, initialMeeting);
         setActiveTask(null);
+        setWardrobeOpen(false);
         setMeeting(initialMeeting);
       },
       onGameOver: (winner, reason) => {
         setActiveTask(null);
+        setWardrobeOpen(false);
         setMeeting(null);
         setGameOver({ winner, reason });
       },
     });
+
+    const initialSaved = loadSavedAppearance();
+    engine.rebuildLobbyPreview(
+      initialSaved.colorId,
+      initialSaved.hatId,
+      initialSaved.outfitId
+    );
 
     engineRef.current = engine;
 
@@ -123,7 +192,33 @@ export default function App() {
 
   const handleLobbyConfigChange = useCallback((next: LobbyConfig) => {
     setLobbyConfig(next);
-    engineRef.current?.rebuildLobbyPreview(next.playerColorId);
+    saveAppearance(next.playerColorId, next.playerHatId, next.playerOutfitId);
+    engineRef.current?.rebuildLobbyPreview(
+      next.playerColorId,
+      next.playerHatId,
+      next.playerOutfitId
+    );
+  }, []);
+
+  const handleAppearanceChange = useCallback(
+    (colorId: string, hatId: HatId, outfitId: OutfitId) => {
+      saveAppearance(colorId, hatId, outfitId);
+      setLobbyConfig((prev) => ({
+        ...prev,
+        playerColorId: colorId,
+        playerHatId: hatId,
+        playerOutfitId: outfitId,
+      }));
+      engineRef.current?.updatePlayerAppearance(colorId, hatId, outfitId);
+    },
+    []
+  );
+
+  const handleCloseWardrobe = useCallback(() => {
+    setWardrobeOpen(false);
+    if (engineRef.current?.phase === 'task_modal') {
+      engineRef.current.setPhase('playing');
+    }
   }, []);
 
   const handleStartGame = useCallback(() => {
@@ -133,6 +228,7 @@ export default function App() {
     setGameOver(null);
     setMeeting(null);
     setActiveTask(null);
+    setWardrobeOpen(false);
     engine.startGame(lobbyConfig);
     const p = engine.getPlayer();
     if (p) {
@@ -145,6 +241,7 @@ export default function App() {
     setGameOver(null);
     setMeeting(null);
     setActiveTask(null);
+    setWardrobeOpen(false);
     engineRef.current?.returnToLobby();
   }, []);
 
@@ -155,6 +252,19 @@ export default function App() {
 
   const phase = hud?.phase ?? 'lobby';
   const connectedVents = engineRef.current?.getConnectedVents() ?? [];
+  const activePlayerSummary = hud?.actorsSummary.find((a) => a.isPlayer);
+  const currentWardrobeColorId =
+    phase === 'lobby'
+      ? lobbyConfig.playerColorId
+      : activePlayerSummary?.color.id ?? lobbyConfig.playerColorId;
+  const currentWardrobeHatId =
+    phase === 'lobby'
+      ? lobbyConfig.playerHatId
+      : activePlayerSummary?.hatId ?? lobbyConfig.playerHatId;
+  const currentWardrobeOutfitId =
+    phase === 'lobby'
+      ? lobbyConfig.playerOutfitId
+      : activePlayerSummary?.outfitId ?? lobbyConfig.playerOutfitId;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#04070e]">
@@ -181,6 +291,17 @@ export default function App() {
           onChange={handleLobbyConfigChange}
           onStart={handleStartGame}
           onOpenUpdates={() => setUpdatesOpen(true)}
+          onOpenWardrobe={() => setWardrobeOpen(true)}
+        />
+      )}
+
+      {wardrobeOpen && (
+        <WardrobeModal
+          colorId={currentWardrobeColorId}
+          hatId={currentWardrobeHatId}
+          outfitId={currentWardrobeOutfitId}
+          onChangeAppearance={handleAppearanceChange}
+          onClose={handleCloseWardrobe}
         />
       )}
 

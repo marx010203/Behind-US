@@ -1,6 +1,6 @@
 import React from 'react';
-import { LobbyConfig, SUIT_COLORS } from '../game/types';
-import { Shield, Skull, Shuffle, Play, FolderSync, Download } from 'lucide-react';
+import { HATS, LobbyConfig, OUTFITS, SUIT_COLORS } from '../game/types';
+import { Shield, Skull, Shuffle, Play, FolderSync, Download, Shirt } from 'lucide-react';
 import { DeltaDiff, formatBytes } from './UpdateModal';
 
 interface LobbyScreenProps {
@@ -9,6 +9,7 @@ interface LobbyScreenProps {
   onChange: (next: LobbyConfig) => void;
   onStart: () => void;
   onOpenUpdates: () => void;
+  onOpenWardrobe: () => void;
 }
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
@@ -17,7 +18,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onChange,
   onStart,
   onOpenUpdates,
+  onOpenWardrobe,
 }) => {
+  const equippedHat = HATS.find((h) => h.id === config.playerHatId)?.name ?? 'No Hat';
+  const equippedOutfit =
+    OUTFITS.find((o) => o.id === config.playerOutfitId)?.name ?? 'EVA Standard';
   const hasUpdate = Boolean(availableUpdate?.hasUpdate);
   const changedCount = availableUpdate
     ? availableUpdate.added.length + availableUpdate.modified.length
@@ -108,6 +113,30 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               })}
             </div>
           </div>
+
+          {/* Wardrobe (Clothes & Hats) */}
+          <button
+            type="button"
+            onClick={onOpenWardrobe}
+            className="flex w-full items-center justify-between rounded-lg border border-cyan-500/40 bg-slate-900/90 px-3.5 py-2.5 text-left transition-colors hover:border-cyan-400 hover:bg-slate-800/90"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-cyan-500/15 text-cyan-300">
+                <Shirt className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-slate-100">
+                  Wardrobe · Clothes & Hats
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  {equippedHat} · {equippedOutfit}
+                </div>
+              </div>
+            </div>
+            <span className="rounded-md bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-200">
+              Change
+            </span>
+          </button>
 
           {/* Role Selection */}
           <div>

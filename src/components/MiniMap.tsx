@@ -49,6 +49,9 @@ export const MiniMap: React.FC<MiniMapProps> = ({
         {/* Cafeteria Center Table */}
         <circle cx={0} cy={0} r={2.4} fill="#0f172a" stroke="#64748b" strokeWidth={0.4} />
 
+        {/* Cafeteria Wardrobe Booth */}
+        <rect x={-7.8} y={-7.8} width={2.1} height={2.1} rx={0.35} fill="#38bdf8" opacity={0.85} />
+
         {/* Room Labels */}
         {ROOM_ZONES.filter((z) => !z.isHallway).map((z) => (
           <text
