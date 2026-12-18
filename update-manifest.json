@@ -1,10 +1,10 @@
 {
   "appName": "Behind US",
   "version": "1.0.0",
-  "commit": "9a2bcc0",
-  "builtAt": "2026-12-18T12:43:45.204Z",
-  "totalBytes": 3237166,
-  "fileCount": 9,
+  "commit": "27ac151",
+  "builtAt": "2026-12-18T12:50:23.471Z",
+  "totalBytes": 3256337,
+  "fileCount": 10,
   "files": {
     "assets/aistudio/image_33cdfae6.png": {
       "sha256": "33cdfae6537f9aa3467cc2d42af411708ae00dfa6c426218293a15a17e5827e6",
@@ -14,28 +14,32 @@
       "sha256": "8d0aa6a6b3c0321be4d660ac8498a350169b50d98e6cac67197b44252da195ae",
       "size": 126416
     },
+    "assets/aistudio/image_a08a6e2a.png": {
+      "sha256": "a08a6e2a94cecfb734da9ee3baf5769d20424fa8ffa060b42ed070fa4f6b445a",
+      "size": 7464
+    },
     "assets/aistudio/image_c64fc4b5.png": {
       "sha256": "c64fc4b53e14bff2cd6dc77f4ba52574cb8e5c126841a0a5bffb136d51c20f24",
       "size": 166151
     },
-    "assets/index-BMfd2vxY.css": {
-      "sha256": "0b6bf6bca2639060387865f1fc260d6e35cac605ddecf498c4d1668268f4641e",
-      "size": 55330
+    "assets/index-B-gwJtH6.css": {
+      "sha256": "caab74ddd895805a78eea718532f4e044a8973866e763ce0e24b2bd0dd3825b3",
+      "size": 55718
     },
-    "assets/index-C4mabFEa.js": {
-      "sha256": "6ab22b99b74de1253401411cf07e248a2ab2b8d0656cc65cc40ecac56f2abc2d",
-      "size": 983514
+    "assets/index-CWv69TRr.js": {
+      "sha256": "a1239570ba2d41fc6f620cab0588af1bc57282aa42970f71613d833083aaa284",
+      "size": 994833
     },
     "assets/marx_games_splash_1797596766465-YdTcInf4.jpg": {
       "sha256": "762e51674e1fed2ceb984484d86a05f66509733aeb38ddb6942b2de0d12b1358",
       "size": 862361
     },
-    "assets/web-vFztJuBX.js": {
-      "sha256": "4385cb2e84011a4df0fe5c433de8f277b03c764bf66294659361563bf72b8532",
+    "assets/web-D5WpuyQd.js": {
+      "sha256": "8aef124f9872169eb2f10e4b204451d40d10998625229911afe392cc2f9ea5fe",
       "size": 760
     },
     "index.html": {
-      "sha256": "58a7257a0af7a78a1fc3f2346fbeecc84d4dfb2e0b5a09636eeb2998eff512c9",
+      "sha256": "4506d390c20542f5ef8ce2594da9705065f9160355185f2ce51ac7343e38fecb",
       "size": 1403
     },
     "src/assets/images/marx_games_splash_1797596766465.jpg": {
