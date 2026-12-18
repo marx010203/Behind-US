@@ -22,7 +22,7 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Build Vite production bundle
         run: npm run build
@@ -52,7 +52,7 @@ jobs:
 
       - name: Install Electron builder dependencies
         working-directory: electron
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Build Windows EXE (Installer & Portable)
         working-directory: electron
