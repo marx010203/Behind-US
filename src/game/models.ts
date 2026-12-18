@@ -646,11 +646,13 @@ export function buildStationScene(
   const starField = new THREE.Points(starGeo, starMat);
   stationGroup.add(starField);
 
-  // 2. Walkable Room & Corridor Floors
+  // 2. Walkable Room & Corridor Floors (with metallic bump relief)
   const floorMat = new THREE.MeshStandardMaterial({
     map: textures.deckFloor,
-    roughness: 0.62,
-    metalness: 0.25,
+    bumpMap: textures.deckFloor,
+    bumpScale: 0.032,
+    roughness: 0.46,
+    metalness: 0.38,
   });
 
   for (const zone of ROOM_ZONES) {
@@ -659,7 +661,6 @@ export function buildStationScene(
     const floorGeo = new THREE.PlaneGeometry(w, d);
     floorGeo.rotateX(-Math.PI / 2);
 
-    // Clone UV scaling proportionally so tiles stay crisp everywhere
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.position.set((zone.minX + zone.maxX) / 2, 0, (zone.minZ + zone.maxZ) / 2);
     floor.receiveShadow = true;
@@ -670,9 +671,9 @@ export function buildStationScene(
       const trimMat = new THREE.MeshStandardMaterial({
         color: zone.accentColor,
         emissive: zone.accentColor,
-        emissiveIntensity: 0.25,
-        roughness: 0.4,
-        metalness: 0.5,
+        emissiveIntensity: 0.36,
+        roughness: 0.32,
+        metalness: 0.55,
       });
       const borderT = 0.14;
       const topStrip = new THREE.Mesh(new THREE.BoxGeometry(w - 0.8, 0.03, borderT), trimMat);
@@ -689,11 +690,13 @@ export function buildStationScene(
     }
   }
 
-  // 3. Station Bulkhead Walls
+  // 3. Station Bulkhead Walls (layered metallic armor + bump depth)
   const wallMat = new THREE.MeshStandardMaterial({
     map: textures.bulkheadWall,
-    roughness: 0.48,
-    metalness: 0.42,
+    bumpMap: textures.bulkheadWall,
+    bumpScale: 0.045,
+    roughness: 0.38,
+    metalness: 0.56,
   });
 
   const capMat = new THREE.MeshStandardMaterial({
@@ -1065,6 +1068,223 @@ export function buildStationScene(
       lightPanel.position.set(cx, 3.71, cz);
       stationGroup.add(lightPanel);
     }
+  }
+
+  // 13. Realistic Interior Decor: Bio-Planters, Cafeteria Tables, Space Viewport, MedBay Pods,
+  // Security Monitors, Electrical Transformers, Storage Fuel Drums, & Corridor Doorway Thresholds
+  const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.32, metalness: 0.78 });
+  const steelLightMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.28, metalness: 0.72 });
+  const planterSoilMat = new THREE.MeshStandardMaterial({ color: 0x3b2f2f, roughness: 0.9 });
+  const foliageMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x047857,
+    emissiveIntensity: 0.35,
+    roughness: 0.48,
+  });
+  const holoCyanMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 1.05,
+    roughness: 0.15,
+  });
+  const holoAmberMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.9,
+    roughness: 0.2,
+  });
+  const bioTubeGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xa7f3d0,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.45,
+    transparent: true,
+    opacity: 0.42,
+    roughness: 0.12,
+  });
+
+  // 13a. Corner Bio-Planters in Cafeteria (tucked along walls)
+  const planterGeo = new THREE.CylinderGeometry(0.46, 0.38, 0.56, 12);
+  const soilGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.08, 12);
+  const leafGeo = new THREE.DodecahedronGeometry(0.32, 0);
+  const planterSpots: [number, number][] = [
+    [-4.2, -8.3],
+    [4.2, -8.3],
+    [8.3, -4.4],
+    [8.3, 4.4],
+  ];
+  for (const [px, pz] of planterSpots) {
+    const pGrp = new THREE.Group();
+    pGrp.position.set(px, 0, pz);
+    const pot = new THREE.Mesh(planterGeo, steelLightMat);
+    pot.position.y = 0.28;
+    const soil = new THREE.Mesh(soilGeo, planterSoilMat);
+    soil.position.y = 0.55;
+    const foliageA = new THREE.Mesh(leafGeo, foliageMat);
+    foliageA.position.set(0, 0.85, 0);
+    const foliageB = new THREE.Mesh(leafGeo, foliageMat);
+    foliageB.scale.set(0.7, 0.85, 0.7);
+    foliageB.position.set(0.16, 1.05, -0.08);
+    pGrp.add(pot, soil, foliageA, foliageB);
+    stationGroup.add(pGrp);
+  }
+
+  // 13b. Cafeteria Corner Crew Booths (non-blocking corner furnishings)
+  const boothTopGeo = new THREE.CylinderGeometry(0.85, 0.85, 0.09, 14);
+  const boothLegGeo = new THREE.CylinderGeometry(0.12, 0.22, 0.72, 10);
+  const boothSeatGeo = new THREE.CylinderGeometry(0.28, 0.24, 0.44, 10);
+  const boothSpots: [number, number][] = [
+    [6.7, -6.7],
+    [6.7, 6.7],
+    [-6.7, 6.7],
+  ];
+  for (const [bx, bz] of boothSpots) {
+    const bGrp = new THREE.Group();
+    bGrp.position.set(bx, 0, bz);
+    const top = new THREE.Mesh(boothTopGeo, steelLightMat);
+    top.position.y = 0.76;
+    const leg = new THREE.Mesh(boothLegGeo, steelDarkMat);
+    leg.position.y = 0.36;
+    const s1 = new THREE.Mesh(boothSeatGeo, steelDarkMat);
+    s1.position.set(-0.98, 0.22, 0);
+    const s2 = new THREE.Mesh(boothSeatGeo, steelDarkMat);
+    s2.position.set(0, 0.22, -0.98);
+    const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.16, 8), holoCyanMat);
+    mug.position.set(0.25, 0.88, -0.18);
+    bGrp.add(top, leg, s1, s2, mug);
+    stationGroup.add(bGrp);
+  }
+
+  // 13c. Wall Holographic Telemetry Screens (Cafeteria, Security, Navigation)
+  const wallScreens: { x: number; y: number; z: number; rotY: number; w: number; h: number; amber?: boolean }[] = [
+    { x: 5.5, y: 2.05, z: -8.92, rotY: 0, w: 2.6, h: 1.15 },
+    { x: -8.92, y: 2.05, z: 5.4, rotY: Math.PI / 2, w: 2.6, h: 1.15 },
+    { x: -24.92, y: 1.95, z: 5.5, rotY: Math.PI / 2, w: 3.4, h: 1.25 },
+    { x: -20.5, y: 2.0, z: -12.92, rotY: 0, w: 2.4, h: 1.1 },
+    { x: 16.5, y: 2.0, z: 21.92, rotY: Math.PI, w: 2.4, h: 1.1, amber: true },
+  ];
+  for (const sc of wallScreens) {
+    const sGrp = new THREE.Group();
+    sGrp.position.set(sc.x, sc.y, sc.z);
+    sGrp.rotation.y = sc.rotY;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(sc.w + 0.16, sc.h + 0.16, 0.08), steelDarkMat);
+    const glass = new THREE.Mesh(
+      new THREE.PlaneGeometry(sc.w, sc.h),
+      sc.amber ? holoAmberMat : holoCyanMat
+    );
+    glass.position.z = 0.045;
+    sGrp.add(frame, glass);
+    stationGroup.add(sGrp);
+  }
+
+  // 13d. Navigation Panoramic Deep-Space Viewport Window (North wall z = -21.92)
+  const viewportGrp = new THREE.Group();
+  viewportGrp.position.set(0, 2.05, -21.91);
+  const vpFrame = new THREE.Mesh(new THREE.BoxGeometry(8.8, 1.95, 0.12), steelDarkMat);
+  const vpCosmic = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.4, 1.6),
+    new THREE.MeshBasicMaterial({ color: 0x050b18 })
+  );
+  vpCosmic.position.z = 0.07;
+  const vpHorizon = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.2, 0.35),
+    new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.45 })
+  );
+  vpHorizon.position.set(0, -0.52, 0.075);
+  const vpPlanet = new THREE.Mesh(
+    new THREE.CircleGeometry(0.45, 20),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+  );
+  vpPlanet.position.set(-2.2, 0.25, 0.078);
+  viewportGrp.add(vpFrame, vpCosmic, vpHorizon, vpPlanet);
+  for (let mx = -2.8; mx <= 2.81; mx += 2.8) {
+    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.8, 0.14), steelLightMat);
+    mullion.position.set(mx, 0, 0.04);
+    viewportGrp.add(mullion);
+  }
+  stationGroup.add(viewportGrp);
+
+  // 13e. MedBay Twin Emerald Stasis Cryo-Pods (along West wall)
+  const podXs: [number, number][] = [
+    [-24.2, -10.5],
+    [-24.2, -6.2],
+  ];
+  for (const [px, pz] of podXs) {
+    const pod = new THREE.Group();
+    pod.position.set(px, 0, pz);
+    const baseCap = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.75, 0.36, 16), steelDarkMat);
+    baseCap.position.y = 0.18;
+    const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.68, 0.32, 16), steelDarkMat);
+    topCap.position.y = 2.68;
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 2.2, 16), bioTubeGlassMat);
+    tube.position.y = 1.44;
+    const coreGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 2.0, 10), foliageMat);
+    coreGlow.position.y = 1.44;
+    pod.add(baseCap, topCap, tube, coreGlow);
+    stationGroup.add(pod);
+  }
+
+  // 13f. Storage Fuel Barrels & O2 Oxygenator Tanks & Electrical Coil & Shields Beacon
+  const barrelRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.42, metalness: 0.45 });
+  const barrelAmberMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.45, metalness: 0.45 });
+  const drumGeo = new THREE.CylinderGeometry(0.38, 0.38, 1.05, 12);
+  const drumSpots: { x: number; z: number; red?: boolean }[] = [
+    { x: 7.8, z: 14.8, red: true },
+    { x: 7.1, z: 15.4 },
+    { x: -7.8, z: 23.6, red: true },
+    { x: 33.0, z: 5.4, red: true },
+    { x: 26.2, z: 5.5 },
+  ];
+  for (const d of drumSpots) {
+    const drum = new THREE.Mesh(drumGeo, d.red ? barrelRedMat : barrelAmberMat);
+    drum.position.set(d.x, 0.525, d.z);
+    stationGroup.add(drum);
+  }
+
+  // O2 Scrubbers along East wall
+  for (const oz of [-5.2, -7.2]) {
+    const oxyTank = new THREE.Group();
+    oxyTank.position.set(25.1, 0, oz);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 2.1, 14), bioTubeGlassMat);
+    body.position.y = 1.25;
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.25, 14), steelDarkMat);
+    cap.position.y = 0.125;
+    oxyTank.add(body, cap);
+    stationGroup.add(oxyTank);
+  }
+
+  // Electrical Transformer Cabinet (East wall)
+  const elecBox = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.3, 2.6), steelDarkMat);
+  elecBox.position.set(19.3, 1.15, 16.5);
+  const elecCoil = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.4, 2.0), holoAmberMat);
+  elecCoil.position.set(18.82, 1.35, 16.5);
+  stationGroup.add(elecBox, elecCoil);
+
+  // Shields Emitter Pylon (SE Shields)
+  const shieldCol = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 2.6, 12), steelDarkMat);
+  shieldCol.position.set(24.9, 1.3, 10.8);
+  const shieldCore = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.6, 12), holoCyanMat);
+  shieldCore.position.set(24.9, 1.45, 10.8);
+  stationGroup.add(shieldCol, shieldCore);
+
+  // 13g. Corridor Doorway Illuminated Threshold Bars (guides spatial orientation cleanly)
+  const doorThresholdMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.48,
+  });
+  const doorThresholds: { x: number; z: number; w: number; d: number }[] = [
+    { x: 0, z: -9.05, w: 3.8, d: 0.14 },
+    { x: 0, z: 9.05, w: 3.8, d: 0.14 },
+    { x: -9.05, z: 0, w: 0.14, d: 3.8 },
+    { x: 9.05, z: 0, w: 0.14, d: 3.8 },
+    { x: 0, z: -12.0, w: 3.8, d: 0.14 },
+    { x: 0, z: 13.0, w: 3.8, d: 0.14 },
+    { x: 25.0, z: 0, w: 0.14, d: 3.8 },
+  ];
+  for (const dt of doorThresholds) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(dt.w, 0.025, dt.d), doorThresholdMat);
+    strip.position.set(dt.x, 0.015, dt.z);
+    stationGroup.add(strip);
   }
 
   return {

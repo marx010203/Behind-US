@@ -202,6 +202,27 @@ async function resolveBranchRef(repo, branch) {
   return branch;
 }
 
+function verifyBufferHash(relPath, buf, expectedSha256) {
+  const rawHash = crypto.createHash('sha256').update(buf).digest('hex');
+  if (rawHash === expectedSha256) {
+    return buf;
+  }
+
+  // Fallback for text files whose line endings (LF vs CRLF) were normalized by Git on Windows
+  if (/\.(html|js|mjs|cjs|css|json|svg|txt|xml)$/i.test(relPath)) {
+    const text = buf.toString('utf8');
+    const lfBuf = Buffer.from(text.replace(/\r\n/g, '\n'), 'utf8');
+    if (crypto.createHash('sha256').update(lfBuf).digest('hex') === expectedSha256) {
+      return lfBuf;
+    }
+    const crlfBuf = Buffer.from(text.replace(/\r?\n/g, '\r\n'), 'utf8');
+    if (crypto.createHash('sha256').update(crlfBuf).digest('hex') === expectedSha256) {
+      return crlfBuf;
+    }
+  }
+  return null;
+}
+
 async function fetchLatestManifestState(cfg) {
   const ref = await resolveBranchRef(cfg.repo, cfg.branch);
   const baseUrl = `https://raw.githubusercontent.com/${cfg.repo}/${ref}`;
@@ -367,8 +388,8 @@ app.whenReady().then(() => {
           throw err;
         }
 
-        const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
-        if (actualHash !== item.sha256) {
+        let verifiedBuf = verifyBufferHash(item.path, buf, item.sha256);
+        if (!verifiedBuf) {
           if (attempt === 0) {
             return downloadAndStage(1);
           }
@@ -377,8 +398,8 @@ app.whenReady().then(() => {
 
         const stageDest = safeResolveInDir(stagingDir, item.path);
         fs.mkdirSync(path.dirname(stageDest), { recursive: true });
-        fs.writeFileSync(stageDest, buf);
-        downloadedBytes += buf.length;
+        fs.writeFileSync(stageDest, verifiedBuf);
+        downloadedBytes += verifiedBuf.length;
       }
 
       // Apply staged updated files atomically into active bundle

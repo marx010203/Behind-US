@@ -20,6 +20,7 @@ import { generateAiMeetingChat } from './game/ai';
 import { soundEngine } from './game/audio';
 import { TASK_STATIONS } from './game/mapData';
 import {
+  fetchPublicRooms,
   getDefaultServerUrl,
   mpClient,
   saveServerUrl,
@@ -37,6 +38,7 @@ import {
   KillCinematicEvent,
   LobbyConfig,
   MeetingState,
+  MpPublicRoomInfo,
   MpRoomState,
   OUTFITS,
   OutfitId,
@@ -199,7 +201,13 @@ export default function App() {
   const [mpStatus, setMpStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
   const [mpRoom, setMpRoom] = useState<MpRoomState | null>(null);
   const [mpPlayerId, setMpPlayerId] = useState<string | null>(null);
+  const [mpPublicRooms, setMpPublicRooms] = useState<MpPublicRoomInfo[]>([]);
+  const [mpRoomsLoading, setMpRoomsLoading] = useState(false);
   const [mpError, setMpError] = useState<string | null>(null);
+
+  const handleKillDone = useCallback(() => {
+    setKillEvent(null);
+  }, []);
 
   const finalizeMatchExp = useCallback(
     (winner: 'crewmate' | 'impostor') => {
@@ -326,12 +334,14 @@ export default function App() {
         setActiveTask(null);
         setWardrobeOpen(false);
         setMapOpen(false);
+        setKillEvent(null);
         setMeeting(initialMeeting);
       },
       onGameOver: (winner, reason) => {
         setActiveTask(null);
         setWardrobeOpen(false);
         setMapOpen(false);
+        setKillEvent(null);
         setMeeting(null);
         setGameOver({ winner, reason });
         finalizeMatchExp(winner);
@@ -384,6 +394,7 @@ export default function App() {
   useEffect(() => {
     mpClient.setEvents({
       onStatusChange: (status) => setMpStatus(status),
+      onPublicRooms: (rooms) => setMpPublicRooms(rooms),
       onJoined: (playerId, room) => {
         setMpError(null);
         setMpPlayerId(playerId);
@@ -405,6 +416,7 @@ export default function App() {
         setActiveTask(null);
         setMapOpen(false);
         setWardrobeOpen(false);
+        setKillEvent(null);
         engine.startMultiplayerGame(world, pid);
         const me = world.actors.find((a) => a.id === pid);
         if (me) {
@@ -421,6 +433,7 @@ export default function App() {
           setActiveTask(null);
           setWardrobeOpen(false);
           setMapOpen(false);
+          setKillEvent(null);
           setMeeting(world.meeting);
         } else {
           setMeeting(null);
@@ -430,6 +443,7 @@ export default function App() {
           setActiveTask(null);
           setWardrobeOpen(false);
           setMapOpen(false);
+          setKillEvent(null);
           setMeeting(null);
           setGameOver({ winner: world.winner, reason: world.winReason });
           finalizeMatchExp(world.winner);
@@ -474,14 +488,35 @@ export default function App() {
     });
   }, [finalizeMatchExp]);
 
+  const refreshMpRooms = useCallback(
+    async (overrideUrl?: string) => {
+      const target = overrideUrl || mpServerUrl;
+      setMpRoomsLoading(true);
+      try {
+        if (mpClient.status === 'connected' && !overrideUrl) {
+          mpClient.requestPublicRooms();
+        }
+        const list = await fetchPublicRooms(target);
+        setMpPublicRooms(list);
+      } finally {
+        setMpRoomsLoading(false);
+      }
+    },
+    [mpServerUrl]
+  );
+
   const ensureMpConnected = useCallback(
     async (overrideUrl?: string) => {
       setMpError(null);
       const targetUrl = overrideUrl || mpServerUrl;
-      if (!overrideUrl && mpClient.status === 'connected') return true;
+      if (!overrideUrl && mpClient.status === 'connected') {
+        mpClient.requestPublicRooms();
+        return true;
+      }
       try {
         saveServerUrl(targetUrl);
         await mpClient.connect(targetUrl);
+        mpClient.requestPublicRooms();
         return true;
       } catch (err) {
         setMpError(err instanceof Error ? err.message : 'Unable to connect to server.');
@@ -494,21 +529,25 @@ export default function App() {
   const handleOpenMultiplayer = useCallback(async () => {
     soundEngine.playClick();
     setMenuView('multiplayer');
-    await ensureMpConnected();
-  }, [ensureMpConnected]);
+    await Promise.all([ensureMpConnected(), refreshMpRooms()]);
+  }, [ensureMpConnected, refreshMpRooms]);
 
-  const handleCreateRoom = useCallback(async () => {
-    soundEngine.playClick();
-    const ok = await ensureMpConnected();
-    if (!ok) return;
-    mpClient.createRoom(
-      lobbyConfig.playerName,
-      lobbyConfig.playerColorId,
-      lobbyConfig.playerHatId,
-      lobbyConfig.playerOutfitId,
-      lobbyConfig.playerPetId
-    );
-  }, [ensureMpConnected, lobbyConfig]);
+  const handleCreateRoom = useCallback(
+    async (isPublic = true) => {
+      soundEngine.playClick();
+      const ok = await ensureMpConnected();
+      if (!ok) return;
+      mpClient.createRoom(
+        lobbyConfig.playerName,
+        lobbyConfig.playerColorId,
+        lobbyConfig.playerHatId,
+        lobbyConfig.playerOutfitId,
+        lobbyConfig.playerPetId,
+        isPublic
+      );
+    },
+    [ensureMpConnected, lobbyConfig]
+  );
 
   const handleJoinRoom = useCallback(
     async (code: string) => {
@@ -732,21 +771,27 @@ export default function App() {
           serverUrl={mpServerUrl}
           room={mpRoom}
           localPlayerId={mpPlayerId}
+          publicRooms={mpPublicRooms}
+          roomsLoading={mpRoomsLoading}
           error={mpError}
           onChangeName={handleMpNameChange}
           onChangeServerUrl={(url) => {
             setMpServerUrl(url);
             saveServerUrl(url);
           }}
-          onConnect={(overrideUrl) => ensureMpConnected(overrideUrl)}
+          onConnect={(overrideUrl) => {
+            ensureMpConnected(overrideUrl);
+            refreshMpRooms(overrideUrl);
+          }}
+          onRefreshRooms={() => refreshMpRooms()}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onLeaveRoom={() => {
             soundEngine.playClick();
             mpClient.leaveRoom();
           }}
-          onUpdateSettings={(count, enabledRoles) =>
-            mpClient.updateSettings(count, enabledRoles)
+          onUpdateSettings={(count, enabledRoles, isPublic) =>
+            mpClient.updateSettings(count, enabledRoles, isPublic)
           }
           onStartMatch={() => mpClient.startGame()}
           onOpenWardrobe={() => setWardrobeOpen(true)}
@@ -821,7 +866,7 @@ export default function App() {
 
       {/* Kill Slash / Shield Absorption Cinematic Overlay */}
       {killEvent && phase !== 'gameover' && (
-        <KillOverlay event={killEvent} onDone={() => setKillEvent(null)} />
+        <KillOverlay event={killEvent} onDone={handleKillDone} />
       )}
 
       {/* Brief Non-Blocking Role Reveal Banner */}

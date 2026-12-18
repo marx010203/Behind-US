@@ -1,6 +1,7 @@
 import type {
   EnabledRolesConfig,
   HatId,
+  MpPublicRoomInfo,
   MpRoomState,
   MpWorldSnapshot,
   OutfitId,
@@ -17,6 +18,36 @@ export interface NetworkAddressInfo {
   ip: string;
   url: string;
   isHotspot: boolean;
+}
+
+export function toHttpUrl(serverUrl?: string): string {
+  const cleaned = (serverUrl || getDefaultServerUrl()).trim().replace(/\/+$/, '');
+  if (cleaned.startsWith('wss://')) return `https://${cleaned.slice(6).replace(/\/ws$/, '')}`;
+  if (cleaned.startsWith('ws://')) return `http://${cleaned.slice(5).replace(/\/ws$/, '')}`;
+  if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
+    return cleaned.replace(/\/ws$/, '');
+  }
+  if (
+    cleaned.startsWith('192.168.') ||
+    cleaned.startsWith('172.') ||
+    cleaned.startsWith('10.') ||
+    cleaned.startsWith('localhost')
+  ) {
+    return `http://${cleaned}`;
+  }
+  return `https://${cleaned}`;
+}
+
+export async function fetchPublicRooms(serverUrl?: string): Promise<MpPublicRoomInfo[]> {
+  try {
+    const base = toHttpUrl(serverUrl);
+    const res = await fetch(`${base}/api/rooms`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { rooms?: MpPublicRoomInfo[] };
+    return Array.isArray(data.rooms) ? data.rooms : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchLocalNetworkInfo(): Promise<NetworkAddressInfo[]> {
@@ -91,6 +122,7 @@ export function toWebSocketUrl(httpOrWsUrl: string): string {
 
 export interface MultiplayerEvents {
   onStatusChange?: (status: 'disconnected' | 'connecting' | 'connected') => void;
+  onPublicRooms?: (rooms: MpPublicRoomInfo[]) => void;
   onJoined?: (playerId: string, room: MpRoomState) => void;
   onRoomState?: (room: MpRoomState) => void;
   onMatchStarted?: (world: MpWorldSnapshot) => void;
@@ -156,6 +188,11 @@ export class MultiplayerClient {
         }
         const payload = msg.payload as Record<string, unknown>;
         switch (msg.type) {
+          case 'mp:public_rooms':
+            this.events.onPublicRooms?.(
+              Array.isArray(msg.payload) ? (msg.payload as MpPublicRoomInfo[]) : []
+            );
+            break;
           case 'mp:joined': {
             const p = msg.payload as { playerId: string; room: MpRoomState };
             this.playerId = p.playerId;
@@ -234,14 +271,19 @@ export class MultiplayerClient {
     }
   }
 
+  public requestPublicRooms() {
+    this.send('mp:list_rooms', {});
+  }
+
   public createRoom(
     name: string,
     colorId: string,
     hatId: HatId,
     outfitId: OutfitId,
-    petId: PetId
+    petId: PetId,
+    isPublic = true
   ) {
-    this.send('mp:create_room', { name, colorId, hatId, outfitId, petId });
+    this.send('mp:create_room', { name, colorId, hatId, outfitId, petId, isPublic });
   }
 
   public joinRoom(
@@ -269,8 +311,12 @@ export class MultiplayerClient {
     this.send('mp:update_appearance', { name, colorId, hatId, outfitId, petId });
   }
 
-  public updateSettings(impostorCount: number, enabledRoles?: EnabledRolesConfig) {
-    this.send('mp:update_settings', { impostorCount, enabledRoles });
+  public updateSettings(
+    impostorCount: number,
+    enabledRoles?: EnabledRolesConfig,
+    isPublic?: boolean
+  ) {
+    this.send('mp:update_settings', { impostorCount, enabledRoles, isPublic });
   }
 
   public startGame() {

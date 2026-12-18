@@ -422,9 +422,21 @@ export interface MpRoomState {
   code: string;
   hostId: string;
   phase: 'lobby' | 'playing' | 'meeting' | 'gameover';
+  isPublic: boolean;
   impostorCount: number;
   enabledRoles: EnabledRolesConfig;
   players: MpLobbyPlayer[];
+}
+
+export interface MpPublicRoomInfo {
+  code: string;
+  hostName: string;
+  playerCount: number;
+  maxPlayers: number;
+  phase: 'lobby' | 'playing' | 'meeting' | 'gameover';
+  impostorCount: number;
+  isPublic: boolean;
+  createdAt: number;
 }
 
 export interface MpActorSnapshot {

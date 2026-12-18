@@ -187,7 +187,7 @@ export class ThirdPersonEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : this.isMobileDevice ? 0.88 : Math.min(window.devicePixelRatio, 1.75)
     );

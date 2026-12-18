@@ -40,6 +40,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git config core.autocrlf false
+          git config core.eol lf
           git remote add origin "$REMOTE_URL"
           if git fetch origin updates --depth=5; then
             git checkout -b updates FETCH_HEAD

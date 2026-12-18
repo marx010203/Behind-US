@@ -25,6 +25,7 @@ import type {
   HatId,
   MeetingState,
   MpActorSnapshot,
+  MpPublicRoomInfo,
   MpRoomState,
   MpWorldSnapshot,
   OutfitId,
@@ -43,6 +44,8 @@ interface ServerRoom {
   code: string;
   hostId: string;
   phase: 'lobby' | 'playing' | 'meeting' | 'gameover';
+  isPublic: boolean;
+  createdAt: number;
   impostorCount: number;
   enabledRoles: EnabledRolesConfig;
   players: Map<string, ServerPlayer>;
@@ -108,6 +111,7 @@ function serializeRoomState(room: ServerRoom): MpRoomState {
     code: room.code,
     hostId: room.hostId,
     phase: room.phase,
+    isPublic: room.isPublic,
     impostorCount: room.impostorCount,
     enabledRoles: room.enabledRoles,
     players: Array.from(room.players.values()).map((p) => ({
@@ -120,6 +124,31 @@ function serializeRoomState(room: ServerRoom): MpRoomState {
       isHost: p.id === room.hostId,
     })),
   };
+}
+
+function serializePublicRooms(): MpPublicRoomInfo[] {
+  const list: MpPublicRoomInfo[] = [];
+  for (const room of rooms.values()) {
+    if (!room.isPublic || room.players.size === 0) continue;
+    const host = room.players.get(room.hostId) ?? room.players.values().next().value;
+    list.push({
+      code: room.code,
+      hostName: host?.name ?? 'Commander',
+      playerCount: room.players.size,
+      maxPlayers: 9,
+      phase: room.phase,
+      impostorCount: room.impostorCount,
+      isPublic: room.isPublic,
+      createdAt: room.createdAt,
+    });
+  }
+  list.sort((a, b) => {
+    const aOpen = a.phase === 'lobby' ? 1 : 0;
+    const bOpen = b.phase === 'lobby' ? 1 : 0;
+    if (aOpen !== bOpen) return bOpen - aOpen;
+    return b.createdAt - a.createdAt;
+  });
+  return list;
 }
 
 function computeTaskProgress(room: ServerRoom): { completed: number; total: number } {
@@ -210,6 +239,7 @@ function checkWinConditions(room: ServerRoom): boolean {
     room.meeting = null;
     broadcastRoomState(room);
     broadcastWorldSnapshot(room);
+    broadcastPublicRoomsFn?.();
     return true;
   }
 
@@ -220,6 +250,7 @@ function checkWinConditions(room: ServerRoom): boolean {
     room.meeting = null;
     broadcastRoomState(room);
     broadcastWorldSnapshot(room);
+    broadcastPublicRoomsFn?.();
     return true;
   }
 
@@ -230,6 +261,7 @@ function checkWinConditions(room: ServerRoom): boolean {
     room.meeting = null;
     broadcastRoomState(room);
     broadcastWorldSnapshot(room);
+    broadcastPublicRoomsFn?.();
     return true;
   }
 
@@ -300,6 +332,7 @@ function startMatch(room: ServerRoom) {
 
   broadcastRoomState(room);
   broadcastEvent(room, 'mp:match_started', serializeWorldSnapshot(room));
+  broadcastPublicRoomsFn?.();
 }
 
 function startMeeting(
@@ -440,6 +473,7 @@ function leaveCurrentRoom(ws: WebSocket) {
   room.players.delete(membership.playerId);
   if (room.players.size === 0) {
     rooms.delete(room.code);
+    broadcastPublicRoomsFn?.();
     return;
   }
 
@@ -452,12 +486,15 @@ function leaveCurrentRoom(ws: WebSocket) {
   }
 
   broadcastRoomState(room);
+  broadcastPublicRoomsFn?.();
   if (room.phase !== 'lobby') {
     if (!checkWinConditions(room)) {
       broadcastWorldSnapshot(room);
     }
   }
 }
+
+let broadcastPublicRoomsFn: (() => void) | null = null;
 
 function getLocalNetworkUrls(): { iface: string; ip: string; url: string; isHotspot: boolean }[] {
   const nets = os.networkInterfaces();
@@ -554,6 +591,13 @@ async function startServer() {
     res.json({ ok: true, rooms: rooms.size, timestamp: Date.now() });
   });
 
+  app.get('/api/rooms', (_req, res) => {
+    res.json({
+      rooms: serializePublicRooms(),
+      timestamp: Date.now(),
+    });
+  });
+
   app.get('/api/network-info', (_req, res) => {
     res.json({
       port: PORT,
@@ -587,7 +631,17 @@ async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
+  const broadcastPublicRooms = () => {
+    const list = serializePublicRooms();
+    for (const client of wss.clients) {
+      sendJson(client, 'mp:public_rooms', list);
+    }
+  };
+  broadcastPublicRoomsFn = broadcastPublicRooms;
+
   wss.on('connection', (ws) => {
+    sendJson(ws, 'mp:public_rooms', serializePublicRooms());
+
     ws.on('message', (raw) => {
       let msg: { type?: string; payload?: Record<string, unknown> };
       try {
@@ -597,6 +651,11 @@ async function startServer() {
       }
       const type = msg.type;
       const payload = msg.payload || {};
+
+      if (type === 'mp:list_rooms') {
+        sendJson(ws, 'mp:public_rooms', serializePublicRooms());
+        return;
+      }
 
       if (type === 'mp:create_room') {
         leaveCurrentRoom(ws);
@@ -633,6 +692,8 @@ async function startServer() {
           code,
           hostId: playerId,
           phase: 'lobby',
+          isPublic: payload.isPublic !== false,
+          createdAt: Date.now(),
           impostorCount: 1,
           enabledRoles: {
             sheriff: true,
@@ -656,6 +717,7 @@ async function startServer() {
           playerId,
           room: serializeRoomState(room),
         });
+        broadcastPublicRooms();
         return;
       }
 
@@ -711,6 +773,7 @@ async function startServer() {
           room: serializeRoomState(room),
         });
         broadcastRoomState(room);
+        broadcastPublicRooms();
         return;
       }
 
@@ -742,6 +805,9 @@ async function startServer() {
 
       if (type === 'mp:update_settings') {
         if (player.id !== room.hostId || room.phase !== 'lobby') return;
+        if (payload.isPublic !== undefined) {
+          room.isPublic = Boolean(payload.isPublic);
+        }
         const count = Number(payload.impostorCount);
         if (count === 1 || count === 2) {
           room.impostorCount = count;
@@ -757,6 +823,7 @@ async function startServer() {
           };
         }
         broadcastRoomState(room);
+        broadcastPublicRooms();
         return;
       }
 
@@ -780,6 +847,7 @@ async function startServer() {
         room.sabotage = { type: null, timer: 0, fixedByPlayer: false };
         broadcastRoomState(room);
         broadcastEvent(room, 'mp:returned_lobby', serializeRoomState(room));
+        broadcastPublicRooms();
         return;
       }
 

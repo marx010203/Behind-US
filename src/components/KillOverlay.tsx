@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Shield, Skull } from 'lucide-react';
 import { KillCinematicEvent } from '../game/types';
 
@@ -8,10 +8,15 @@ interface KillOverlayProps {
 }
 
 export const KillOverlay: React.FC<KillOverlayProps> = ({ event, onDone }) => {
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
   useEffect(() => {
-    const t = window.setTimeout(onDone, 1800);
-    return () => clearTimeout(t);
-  }, [event.id, onDone]);
+    const t = window.setTimeout(() => {
+      onDoneRef.current();
+    }, 1650);
+    return () => window.clearTimeout(t);
+  }, [event.id]);
 
   const blocked = Boolean(event.shieldBlocked);
 
