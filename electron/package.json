@@ -2,6 +2,7 @@
   "name": "orbit-breach-desktop",
   "version": "1.0.0",
   "description": "Orbit Breach 3D Social Deduction Desktop Client with Incremental Delta Updater",
+  "author": "Orbit Breach",
   "main": "main.cjs",
   "private": true,
   "scripts": {
@@ -40,13 +41,16 @@
           "target": "portable",
           "arch": ["x64"]
         }
-      ],
-      "artifactName": "Orbit-Breach-${version}-${arch}-${target}.${ext}"
+      ]
     },
     "nsis": {
+      "artifactName": "Orbit-Breach-${version}-Setup.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
+    },
+    "portable": {
+      "artifactName": "Orbit-Breach-${version}-Portable.${ext}"
     }
   }
 }
