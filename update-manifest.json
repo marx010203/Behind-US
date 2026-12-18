@@ -1,10 +1,10 @@
 {
   "appName": "Orbit Breach",
   "version": "0.0.0",
-  "commit": "396bb9c",
-  "builtAt": "2026-12-18T12:26:13.358Z",
-  "totalBytes": 1493808,
-  "fileCount": 7,
+  "commit": "40666ce",
+  "builtAt": "2026-12-18T12:34:16.293Z",
+  "totalBytes": 3234186,
+  "fileCount": 9,
   "files": {
     "assets/aistudio/image_33cdfae6.png": {
       "sha256": "33cdfae6537f9aa3467cc2d42af411708ae00dfa6c426218293a15a17e5827e6",
@@ -18,21 +18,29 @@
       "sha256": "c64fc4b53e14bff2cd6dc77f4ba52574cb8e5c126841a0a5bffb136d51c20f24",
       "size": 166151
     },
-    "assets/index-BuNRMdWd.css": {
-      "sha256": "cf25f116144e1422aa1316fd79752ce85bcfdf847609a364090db9305f9b6473",
-      "size": 48267
+    "assets/index-CniI75D8.css": {
+      "sha256": "d8a3923ff1da714bdc755f3845c23e0292687c9a7ef1ae0c3c2501d210719eb1",
+      "size": 55119
     },
-    "assets/index-D_osEIcx.js": {
-      "sha256": "ad2102034db5a381de787893128f1a66b6cc46ad7e05f57392c839d57f46e17d",
-      "size": 971927
+    "assets/index-Cy3bscJH.js": {
+      "sha256": "074a5bb76a814805ee8db994672c818b5f5b5e7faf0623e3977604e17de6fc54",
+      "size": 980739
     },
-    "assets/web-CT1RQvFd.js": {
-      "sha256": "fcbbfea8496050bb78b32f41825b320416915f16e34188dd22c7c232ff032a99",
+    "assets/marx_games_splash_1797596766465-YdTcInf4.jpg": {
+      "sha256": "762e51674e1fed2ceb984484d86a05f66509733aeb38ddb6942b2de0d12b1358",
+      "size": 862361
+    },
+    "assets/web-CBaSYy78.js": {
+      "sha256": "74b027282080136fdc9796390dacb9f9fe7a79af554515686f65a4d8cb8bce8e",
       "size": 760
     },
     "index.html": {
-      "sha256": "3ef0e1dc88c3ee13198767a306c5befb019301726d108f6030730e7682bc78c0",
-      "size": 1417
+      "sha256": "6390267a0658a0a0aacd9e5a18bc2f2ddfa8450812f0875adfba2e950563f808",
+      "size": 1409
+    },
+    "src/assets/images/marx_games_splash_1797596766465.jpg": {
+      "sha256": "762e51674e1fed2ceb984484d86a05f66509733aeb38ddb6942b2de0d12b1358",
+      "size": 862361
     }
   }
 }
