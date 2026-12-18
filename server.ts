@@ -1,0 +1,828 @@
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import fs from 'fs';
+import { WebSocketServer, WebSocket } from 'ws';
+import { createServer as createViteServer } from 'vite';
+import {
+  TASK_STATIONS,
+  getRoomAt,
+  resolveWallCollisions,
+} from './src/game/mapData.ts';
+import {
+  SUIT_COLORS,
+  HATS,
+  OUTFITS,
+} from './src/game/types.ts';
+import type {
+  DeadBody,
+  HatId,
+  MeetingState,
+  MpActorSnapshot,
+  MpRoomState,
+  MpWorldSnapshot,
+  OutfitId,
+  Role,
+  SabotageState,
+  SabotageType,
+} from './src/game/types.ts';
+
+interface ServerPlayer extends MpActorSnapshot {
+  ws: WebSocket;
+  isHost: boolean;
+}
+
+interface ServerRoom {
+  code: string;
+  hostId: string;
+  phase: 'lobby' | 'playing' | 'meeting' | 'gameover';
+  impostorCount: number;
+  players: Map<string, ServerPlayer>;
+  bodies: DeadBody[];
+  sabotage: SabotageState;
+  sabotageCooldown: number;
+  emergencyCooldown: number;
+  meeting: MeetingState | null;
+  winner: Role | null;
+  winReason: string;
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const rooms = new Map<string, ServerRoom>();
+const clientRoomMap = new Map<WebSocket, { roomCode: string; playerId: string }>();
+
+function makeRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return rooms.has(code) ? makeRoomCode() : code;
+}
+
+function makePlayerId(): string {
+  return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function sanitizeName(raw: unknown): string {
+  const cleaned = String(raw || '').trim().slice(0, 14);
+  return cleaned || 'Crew';
+}
+
+function sanitizeColorId(raw: unknown): string {
+  const s = String(raw || '');
+  return SUIT_COLORS.some((c) => c.id === s) ? s : 'crimson';
+}
+
+function sanitizeHatId(raw: unknown): HatId {
+  const s = String(raw || '') as HatId;
+  return HATS.some((h) => h.id === s) ? s : 'none';
+}
+
+function sanitizeOutfitId(raw: unknown): OutfitId {
+  const s = String(raw || '') as OutfitId;
+  return OUTFITS.some((o) => o.id === s) ? s : 'standard';
+}
+
+function sendJson(ws: WebSocket, type: string, payload: unknown) {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type, payload }));
+  }
+}
+
+function serializeRoomState(room: ServerRoom): MpRoomState {
+  return {
+    code: room.code,
+    hostId: room.hostId,
+    phase: room.phase,
+    impostorCount: room.impostorCount,
+    players: Array.from(room.players.values()).map((p) => ({
+      id: p.id,
+      name: p.name,
+      colorId: p.colorId,
+      hatId: p.hatId,
+      outfitId: p.outfitId,
+      isHost: p.id === room.hostId,
+    })),
+  };
+}
+
+function computeTaskProgress(room: ServerRoom): { completed: number; total: number } {
+  let completed = 0;
+  let total = 0;
+  for (const p of room.players.values()) {
+    if (p.role === 'crewmate') {
+      total += p.assignedTaskIds.length;
+      completed += p.completedTaskIds.length;
+    }
+  }
+  return { completed, total };
+}
+
+function serializeWorldSnapshot(room: ServerRoom): MpWorldSnapshot {
+  const progress = computeTaskProgress(room);
+  return {
+    code: room.code,
+    phase: room.phase === 'lobby' ? 'playing' : room.phase,
+    actors: Array.from(room.players.values()).map((p) => ({
+      id: p.id,
+      name: p.name,
+      colorId: p.colorId,
+      hatId: p.hatId,
+      outfitId: p.outfitId,
+      role: p.role,
+      alive: p.alive,
+      x: p.x,
+      z: p.z,
+      rotationY: p.rotationY,
+      walkPhase: p.walkPhase,
+      currentRoomName: p.currentRoomName,
+      inVent: p.inVent,
+      currentVentId: p.currentVentId,
+      killCooldown: p.killCooldown,
+      assignedTaskIds: p.assignedTaskIds,
+      completedTaskIds: p.completedTaskIds,
+    })),
+    bodies: room.bodies,
+    sabotage: room.sabotage,
+    sabotageCooldown: room.sabotageCooldown,
+    emergencyCooldown: room.emergencyCooldown,
+    tasksCompleted: progress.completed,
+    tasksTotal: progress.total,
+    meeting: room.meeting,
+    winner: room.winner,
+    winReason: room.winReason,
+  };
+}
+
+function broadcastRoomState(room: ServerRoom) {
+  const state = serializeRoomState(room);
+  for (const p of room.players.values()) {
+    sendJson(p.ws, 'mp:room_state', state);
+  }
+}
+
+function broadcastWorldSnapshot(room: ServerRoom) {
+  if (room.phase === 'lobby') return;
+  const snap = serializeWorldSnapshot(room);
+  for (const p of room.players.values()) {
+    sendJson(p.ws, 'mp:world', snap);
+  }
+}
+
+function broadcastEvent(room: ServerRoom, type: string, payload: unknown) {
+  for (const p of room.players.values()) {
+    sendJson(p.ws, type, payload);
+  }
+}
+
+function checkWinConditions(room: ServerRoom): boolean {
+  if (room.phase !== 'playing' && room.phase !== 'meeting') return false;
+  const players = Array.from(room.players.values());
+  const aliveCrew = players.filter((p) => p.alive && p.role === 'crewmate').length;
+  const aliveImps = players.filter((p) => p.alive && p.role === 'impostor').length;
+  const progress = computeTaskProgress(room);
+
+  if (aliveImps === 0) {
+    room.phase = 'gameover';
+    room.winner = 'crewmate';
+    room.winReason = 'All Impostors have been ejected from the station.';
+    room.meeting = null;
+    broadcastRoomState(room);
+    broadcastWorldSnapshot(room);
+    return true;
+  }
+
+  if (progress.total > 0 && progress.completed >= progress.total) {
+    room.phase = 'gameover';
+    room.winner = 'crewmate';
+    room.winReason = 'All station tasks have been completed by the Crew.';
+    room.meeting = null;
+    broadcastRoomState(room);
+    broadcastWorldSnapshot(room);
+    return true;
+  }
+
+  if (aliveImps >= aliveCrew) {
+    room.phase = 'gameover';
+    room.winner = 'impostor';
+    room.winReason = 'Impostors outnumber the remaining Crewmates.';
+    room.meeting = null;
+    broadcastRoomState(room);
+    broadcastWorldSnapshot(room);
+    return true;
+  }
+
+  return false;
+}
+
+function startMatch(room: ServerRoom) {
+  const list = Array.from(room.players.values());
+  if (list.length < 2) return;
+
+  const impCount =
+    list.length >= 4 ? Math.min(2, Math.max(1, room.impostorCount)) : 1;
+  const shuffled = [...list].sort(() => Math.random() - 0.5);
+  const impIds = new Set(shuffled.slice(0, impCount).map((p) => p.id));
+
+  const taskIds = TASK_STATIONS.map((t) => t.id);
+
+  list.forEach((p, idx) => {
+    const angle = (idx / list.length) * Math.PI * 2;
+    const pickedTasks = [...taskIds]
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 4);
+
+    p.role = impIds.has(p.id) ? 'impostor' : 'crewmate';
+    p.alive = true;
+    p.x = Math.cos(angle) * 4.4;
+    p.z = Math.sin(angle) * 4.4;
+    p.rotationY = Math.atan2(-p.x, -p.z);
+    p.walkPhase = 0;
+    p.currentRoomName = 'Cafeteria';
+    p.inVent = false;
+    p.currentVentId = null;
+    p.killCooldown = p.role === 'impostor' ? 12 : 0;
+    p.assignedTaskIds = pickedTasks;
+    p.completedTaskIds = [];
+  });
+
+  room.phase = 'playing';
+  room.bodies = [];
+  room.sabotage = { type: null, timer: 0, fixedByPlayer: false };
+  room.sabotageCooldown = 12;
+  room.emergencyCooldown = 12;
+  room.meeting = null;
+  room.winner = null;
+  room.winReason = '';
+
+  broadcastRoomState(room);
+  broadcastEvent(room, 'mp:match_started', serializeWorldSnapshot(room));
+}
+
+function startMeeting(
+  room: ServerRoom,
+  reason: 'emergency' | 'body',
+  caller: ServerPlayer,
+  body?: DeadBody
+) {
+  if (room.phase !== 'playing') return;
+
+  room.phase = 'meeting';
+  room.sabotage = { type: null, timer: 0, fixedByPlayer: false };
+  room.bodies = [];
+
+  const list = Array.from(room.players.values());
+  list.forEach((p, idx) => {
+    const angle = (idx / list.length) * Math.PI * 2;
+    p.x = Math.cos(angle) * 4.4;
+    p.z = Math.sin(angle) * 4.4;
+    p.rotationY = Math.atan2(-p.x, -p.z);
+    p.inVent = false;
+    p.currentVentId = null;
+    p.currentRoomName = 'Cafeteria';
+  });
+
+  const victimSuit = body?.color;
+  room.meeting = {
+    reason,
+    callerId: caller.id,
+    callerName: caller.name,
+    victimName: body?.victimName,
+    victimColor: victimSuit,
+    phase: 'discussing',
+    timer: 15,
+    votes: {},
+    chat: [
+      {
+        id: `sys_${Date.now()}`,
+        senderId: 'system',
+        senderName: 'Station AI',
+        senderColor: '#38bdf8',
+        isSystem: true,
+        text:
+          reason === 'body' && body
+            ? `${caller.name} reported ${body.victimName}'s body in ${body.roomName}.`
+            : `${caller.name} called an Emergency Meeting.`,
+      },
+    ],
+    ejectedId: null,
+    wasTie: false,
+  };
+
+  broadcastRoomState(room);
+  broadcastWorldSnapshot(room);
+}
+
+function tallyMeetingVotes(room: ServerRoom) {
+  const m = room.meeting;
+  if (!m) return;
+
+  const counts: Record<string, number> = {};
+  for (const target of Object.values(m.votes)) {
+    counts[target] = (counts[target] || 0) + 1;
+  }
+
+  let topTarget: string | null = null;
+  let topCount = 0;
+  let tie = false;
+
+  for (const [target, c] of Object.entries(counts)) {
+    if (c > topCount) {
+      topCount = c;
+      topTarget = target;
+      tie = false;
+    } else if (c === topCount && c > 0) {
+      tie = true;
+    }
+  }
+
+  const ejectedId = !tie && topTarget && topTarget !== 'skip' ? topTarget : null;
+  m.phase = 'results';
+  m.timer = 4;
+  m.ejectedId = ejectedId;
+  m.wasTie = tie;
+
+  if (ejectedId) {
+    const targetPlayer = room.players.get(ejectedId);
+    if (targetPlayer) {
+      targetPlayer.alive = false;
+      m.chat.push({
+        id: `sys_res_${Date.now()}`,
+        senderId: 'system',
+        senderName: 'Station AI',
+        senderColor: '#f59e0b',
+        isSystem: true,
+        text: `${targetPlayer.name} was ejected (${
+          targetPlayer.role === 'impostor' ? 'Impostor' : 'Crewmate'
+        }).`,
+      });
+    }
+  } else {
+    m.chat.push({
+      id: `sys_res_${Date.now()}`,
+      senderId: 'system',
+      senderName: 'Station AI',
+      senderColor: '#94a3b8',
+      isSystem: true,
+      text: tie ? 'Vote tied. Nobody was ejected.' : 'Crew skipped vote.',
+    });
+  }
+
+  broadcastWorldSnapshot(room);
+}
+
+function finishMeeting(room: ServerRoom) {
+  room.meeting = null;
+  room.phase = 'playing';
+  room.emergencyCooldown = 12;
+  for (const p of room.players.values()) {
+    if (p.role === 'impostor') {
+      p.killCooldown = Math.max(p.killCooldown, 10);
+    }
+  }
+  if (!checkWinConditions(room)) {
+    broadcastRoomState(room);
+    broadcastWorldSnapshot(room);
+  }
+}
+
+function leaveCurrentRoom(ws: WebSocket) {
+  const membership = clientRoomMap.get(ws);
+  if (!membership) return;
+  clientRoomMap.delete(ws);
+
+  const room = rooms.get(membership.roomCode);
+  if (!room) return;
+
+  room.players.delete(membership.playerId);
+  if (room.players.size === 0) {
+    rooms.delete(room.code);
+    return;
+  }
+
+  if (room.hostId === membership.playerId) {
+    const nextHost = room.players.values().next().value;
+    if (nextHost) {
+      nextHost.isHost = true;
+      room.hostId = nextHost.id;
+    }
+  }
+
+  broadcastRoomState(room);
+  if (room.phase !== 'lobby') {
+    if (!checkWinConditions(room)) {
+      broadcastWorldSnapshot(room);
+    }
+  }
+}
+
+// 10Hz server-authoritative game loop (timers, sabotages, meeting countdown)
+setInterval(() => {
+  const dt = 0.1;
+  for (const room of rooms.values()) {
+    if (room.phase === 'playing') {
+      room.emergencyCooldown = Math.max(0, room.emergencyCooldown - dt);
+      room.sabotageCooldown = Math.max(0, room.sabotageCooldown - dt);
+
+      for (const p of room.players.values()) {
+        if (p.role === 'impostor' && p.alive && !p.inVent) {
+          p.killCooldown = Math.max(0, p.killCooldown - dt);
+        }
+      }
+
+      if (room.sabotage.type === 'reactor') {
+        room.sabotage.timer -= dt;
+        if (room.sabotage.timer <= 0) {
+          room.phase = 'gameover';
+          room.winner = 'impostor';
+          room.winReason = 'Reactor meltdown destroyed Orbital Station Skeld-9.';
+          broadcastRoomState(room);
+          broadcastWorldSnapshot(room);
+          continue;
+        }
+      }
+    } else if (room.phase === 'meeting' && room.meeting) {
+      room.meeting.timer -= dt;
+      if (room.meeting.phase === 'discussing' && room.meeting.timer <= 0) {
+        room.meeting.phase = 'voting';
+        room.meeting.timer = 20;
+        broadcastWorldSnapshot(room);
+      } else if (room.meeting.phase === 'voting' && room.meeting.timer <= 0) {
+        tallyMeetingVotes(room);
+      } else if (room.meeting.phase === 'results' && room.meeting.timer <= 0) {
+        finishMeeting(room);
+      }
+    }
+  }
+}, 100);
+
+// 20Hz live position & world broadcast during active games
+setInterval(() => {
+  for (const room of rooms.values()) {
+    if (room.phase !== 'lobby') {
+      broadcastWorldSnapshot(room);
+    }
+  }
+}, 50);
+
+async function startServer() {
+  const app = express();
+  app.use(express.json());
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, rooms: rooms.size, timestamp: Date.now() });
+  });
+
+  if (process.env.NODE_ENV === 'production') {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/ws')) {
+        next();
+        return;
+      }
+      const idx = path.join(distDir, 'index.html');
+      if (fs.existsSync(idx)) {
+        res.sendFile(idx);
+      } else {
+        res.status(404).send('Build not found');
+      }
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  wss.on('connection', (ws) => {
+    ws.on('message', (raw) => {
+      let msg: { type?: string; payload?: Record<string, unknown> };
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      const type = msg.type;
+      const payload = msg.payload || {};
+
+      if (type === 'mp:create_room') {
+        leaveCurrentRoom(ws);
+        const code = makeRoomCode();
+        const playerId = makePlayerId();
+        const player: ServerPlayer = {
+          ws,
+          id: playerId,
+          isHost: true,
+          name: sanitizeName(payload.name),
+          colorId: sanitizeColorId(payload.colorId),
+          hatId: sanitizeHatId(payload.hatId),
+          outfitId: sanitizeOutfitId(payload.outfitId),
+          role: 'crewmate',
+          alive: true,
+          x: 0,
+          z: 4.5,
+          rotationY: 0,
+          walkPhase: 0,
+          currentRoomName: 'Cafeteria',
+          inVent: false,
+          currentVentId: null,
+          killCooldown: 0,
+          assignedTaskIds: [],
+          completedTaskIds: [],
+        };
+
+        const room: ServerRoom = {
+          code,
+          hostId: playerId,
+          phase: 'lobby',
+          impostorCount: 1,
+          players: new Map([[playerId, player]]),
+          bodies: [],
+          sabotage: { type: null, timer: 0, fixedByPlayer: false },
+          sabotageCooldown: 12,
+          emergencyCooldown: 12,
+          meeting: null,
+          winner: null,
+          winReason: '',
+        };
+
+        rooms.set(code, room);
+        clientRoomMap.set(ws, { roomCode: code, playerId });
+        sendJson(ws, 'mp:joined', {
+          playerId,
+          room: serializeRoomState(room),
+        });
+        return;
+      }
+
+      if (type === 'mp:join_room') {
+        const code = String(payload.code || '').trim().toUpperCase();
+        const room = rooms.get(code);
+        if (!room) {
+          sendJson(ws, 'mp:error', { message: `Room "${code}" not found.` });
+          return;
+        }
+        if (room.phase !== 'lobby') {
+          sendJson(ws, 'mp:error', { message: 'Match already in progress in that room.' });
+          return;
+        }
+        if (room.players.size >= 9) {
+          sendJson(ws, 'mp:error', { message: 'Room is full (max 9 players).' });
+          return;
+        }
+
+        leaveCurrentRoom(ws);
+        const playerId = makePlayerId();
+        const player: ServerPlayer = {
+          ws,
+          id: playerId,
+          isHost: false,
+          name: sanitizeName(payload.name),
+          colorId: sanitizeColorId(payload.colorId),
+          hatId: sanitizeHatId(payload.hatId),
+          outfitId: sanitizeOutfitId(payload.outfitId),
+          role: 'crewmate',
+          alive: true,
+          x: 0,
+          z: 4.5,
+          rotationY: 0,
+          walkPhase: 0,
+          currentRoomName: 'Cafeteria',
+          inVent: false,
+          currentVentId: null,
+          killCooldown: 0,
+          assignedTaskIds: [],
+          completedTaskIds: [],
+        };
+
+        room.players.set(playerId, player);
+        clientRoomMap.set(ws, { roomCode: code, playerId });
+        sendJson(ws, 'mp:joined', {
+          playerId,
+          room: serializeRoomState(room),
+        });
+        broadcastRoomState(room);
+        return;
+      }
+
+      if (type === 'mp:leave_room') {
+        leaveCurrentRoom(ws);
+        sendJson(ws, 'mp:left', {});
+        return;
+      }
+
+      const membership = clientRoomMap.get(ws);
+      if (!membership) return;
+      const room = rooms.get(membership.roomCode);
+      if (!room) return;
+      const player = room.players.get(membership.playerId);
+      if (!player) return;
+
+      if (type === 'mp:update_appearance') {
+        if (payload.name !== undefined) player.name = sanitizeName(payload.name);
+        if (payload.colorId !== undefined) player.colorId = sanitizeColorId(payload.colorId);
+        if (payload.hatId !== undefined) player.hatId = sanitizeHatId(payload.hatId);
+        if (payload.outfitId !== undefined) player.outfitId = sanitizeOutfitId(payload.outfitId);
+        broadcastRoomState(room);
+        if (room.phase !== 'lobby') {
+          broadcastWorldSnapshot(room);
+        }
+        return;
+      }
+
+      if (type === 'mp:update_settings') {
+        if (player.id !== room.hostId || room.phase !== 'lobby') return;
+        const count = Number(payload.impostorCount);
+        if (count === 1 || count === 2) {
+          room.impostorCount = count;
+          broadcastRoomState(room);
+        }
+        return;
+      }
+
+      if (type === 'mp:start_game') {
+        if (player.id !== room.hostId) return;
+        if (room.players.size < 2) {
+          sendJson(ws, 'mp:error', { message: 'Need at least 2 players to start multiplayer.' });
+          return;
+        }
+        startMatch(room);
+        return;
+      }
+
+      if (type === 'mp:return_lobby') {
+        if (player.id !== room.hostId) return;
+        room.phase = 'lobby';
+        room.bodies = [];
+        room.meeting = null;
+        room.winner = null;
+        room.winReason = '';
+        room.sabotage = { type: null, timer: 0, fixedByPlayer: false };
+        broadcastRoomState(room);
+        broadcastEvent(room, 'mp:returned_lobby', serializeRoomState(room));
+        return;
+      }
+
+      if (type === 'mp:move' && room.phase === 'playing') {
+        const nx = Number(payload.x);
+        const nz = Number(payload.z);
+        if (Number.isFinite(nx) && Number.isFinite(nz)) {
+          const clamped = resolveWallCollisions(nx, nz, 0.42);
+          player.x = clamped.x;
+          player.z = clamped.z;
+          player.rotationY = Number(payload.rotationY) || 0;
+          player.walkPhase = Number(payload.walkPhase) || 0;
+          const rz = getRoomAt(clamped.x, clamped.z);
+          player.currentRoomName = rz ? rz.name : 'Corridor';
+        }
+        return;
+      }
+
+      if (type === 'mp:complete_task' && room.phase === 'playing') {
+        const taskId = String(payload.taskId || '');
+        if (
+          player.assignedTaskIds.includes(taskId) &&
+          !player.completedTaskIds.includes(taskId)
+        ) {
+          player.completedTaskIds.push(taskId);
+          checkWinConditions(room);
+          broadcastWorldSnapshot(room);
+        }
+        return;
+      }
+
+      if (type === 'mp:kill' && room.phase === 'playing') {
+        if (!player.alive || player.role !== 'impostor' || player.killCooldown > 0 || player.inVent) {
+          return;
+        }
+        const targetId = String(payload.targetId || '');
+        const target = room.players.get(targetId);
+        if (!target || !target.alive || target.role !== 'crewmate' || target.inVent) return;
+        const dist = Math.hypot(player.x - target.x, player.z - target.z);
+        if (dist > 4.2) return;
+
+        target.alive = false;
+        player.x = target.x;
+        player.z = target.z;
+        player.killCooldown = 20;
+
+        const targetSuit = SUIT_COLORS.find((c) => c.id === target.colorId) ?? SUIT_COLORS[0];
+        const body: DeadBody = {
+          id: `body_${target.id}_${Date.now()}`,
+          victimId: target.id,
+          victimName: target.name,
+          color: targetSuit,
+          x: target.x,
+          z: target.z,
+          rotationY: target.rotationY,
+          roomName: target.currentRoomName,
+          reported: false,
+        };
+        room.bodies.push(body);
+        broadcastEvent(room, 'mp:killed', { victimId: target.id, killerId: player.id });
+        if (!checkWinConditions(room)) {
+          broadcastWorldSnapshot(room);
+        }
+        return;
+      }
+
+      if (type === 'mp:vent' && room.phase === 'playing') {
+        if (!player.alive || player.role !== 'impostor') return;
+        player.inVent = Boolean(payload.inVent);
+        player.currentVentId = payload.ventId ? String(payload.ventId) : null;
+        if (Number.isFinite(Number(payload.x)) && Number.isFinite(Number(payload.z))) {
+          player.x = Number(payload.x);
+          player.z = Number(payload.z);
+        }
+        broadcastWorldSnapshot(room);
+        return;
+      }
+
+      if (type === 'mp:sabotage' && room.phase === 'playing') {
+        if (player.role !== 'impostor' || room.sabotage.type || room.sabotageCooldown > 0) return;
+        const sType = payload.type === 'lights' || payload.type === 'reactor' ? (payload.type as SabotageType) : null;
+        if (!sType) return;
+        room.sabotage = {
+          type: sType,
+          timer: sType === 'reactor' ? 45 : 0,
+          fixedByPlayer: false,
+        };
+        room.sabotageCooldown = 28;
+        broadcastEvent(room, 'mp:sabotage_started', { type: sType });
+        broadcastWorldSnapshot(room);
+        return;
+      }
+
+      if (type === 'mp:fix_sabotage' && room.phase === 'playing') {
+        if (!room.sabotage.type) return;
+        room.sabotage = { type: null, timer: 0, fixedByPlayer: true };
+        broadcastWorldSnapshot(room);
+        return;
+      }
+
+      if (type === 'mp:report_body' && room.phase === 'playing') {
+        if (!player.alive) return;
+        const bodyId = String(payload.bodyId || '');
+        const body = room.bodies.find((b) => b.id === bodyId);
+        if (!body) return;
+        startMeeting(room, 'body', player, body);
+        return;
+      }
+
+      if (type === 'mp:emergency' && room.phase === 'playing') {
+        if (!player.alive || room.emergencyCooldown > 0 || room.sabotage.type) return;
+        startMeeting(room, 'emergency', player);
+        return;
+      }
+
+      if (type === 'mp:chat' && room.phase === 'meeting' && room.meeting) {
+        if (!player.alive) return;
+        const text = String(payload.text || '').trim().slice(0, 140);
+        if (!text) return;
+        const suit = SUIT_COLORS.find((c) => c.id === player.colorId) ?? SUIT_COLORS[0];
+        room.meeting.chat.push({
+          id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          senderId: player.id,
+          senderName: player.name,
+          senderColor: suit.hex,
+          text,
+        });
+        broadcastWorldSnapshot(room);
+        return;
+      }
+
+      if (type === 'mp:vote' && room.phase === 'meeting' && room.meeting) {
+        if (!player.alive || room.meeting.phase !== 'voting') return;
+        if (room.meeting.votes[player.id]) return;
+        const targetId = String(payload.targetId || 'skip');
+        room.meeting.votes[player.id] = targetId;
+
+        const aliveCount = Array.from(room.players.values()).filter((p) => p.alive).length;
+        if (Object.keys(room.meeting.votes).length >= aliveCount) {
+          tallyMeetingVotes(room);
+        } else {
+          broadcastWorldSnapshot(room);
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      leaveCurrentRoom(ws);
+    });
+  });
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Orbit Breach server running at http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

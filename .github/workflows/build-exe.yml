@@ -1,4 +1,4 @@
-name: Build Windows EXE & Delta Updates
+name: Build Windows EXE, Android APK & Delta Updates
 
 on:
   push:
@@ -67,16 +67,82 @@ jobs:
           path: |
             release/*.exe
 
-      - name: Create or Update GitHub Release with EXE
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build Vite production bundle
+        run: npm run build
+
+      - name: Generate Android Capacitor project
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/Orbit-Breach-Android.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbit-Breach-Android-APK
+          path: release-apk/Orbit-Breach-Android.apk
+
+  publish-release:
+    needs: [build-windows-and-delta, build-android-apk]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Windows EXE artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Orbit-Breach-Windows-EXE
+          path: release-assets
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Orbit-Breach-Android-APK
+          path: release-assets
+
+      - name: Create or Update GitHub Release with EXE & APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-exe
-          name: Orbit Breach Desktop (Windows EXE)
+          name: Orbit Breach (Windows EXE & Android APK)
           body: |
-            Windows desktop builds of **Orbit Breach** with built-in incremental delta updates.
-            Future pushes to `main` automatically update only changed files inside the game without re-downloading the `.exe`.
+            Official builds of **Orbit Breach**:
+            - **Windows**: `Orbit-Breach-*-Setup.exe` & `Orbit-Breach-*-Portable.exe` (with automatic incremental delta updates)
+            - **Android**: `Orbit-Breach-Android.apk` (install directly on Android devices)
           files: |
-            release/*.exe
+            release-assets/*
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

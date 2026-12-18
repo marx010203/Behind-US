@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { App as CapApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { GameHUD } from './components/GameHUD';
 import { GameOverModal } from './components/GameOverModal';
 import { LobbyScreen } from './components/LobbyScreen';
+import { MainMenuScreen } from './components/MainMenuScreen';
 import { MeetingModal } from './components/MeetingModal';
+import { MultiplayerScreen } from './components/MultiplayerScreen';
+import { OptionsModal } from './components/OptionsModal';
+import { QuitModal } from './components/QuitModal';
 import { TaskModal } from './components/TaskModal';
 import { DeltaDiff, UpdateModal } from './components/UpdateModal';
 import { WardrobeModal } from './components/WardrobeModal';
@@ -11,11 +17,18 @@ import { generateAiMeetingChat } from './game/ai';
 import { soundEngine } from './game/audio';
 import { TASK_STATIONS } from './game/mapData';
 import {
+  getDefaultServerUrl,
+  mpClient,
+  saveServerUrl,
+} from './game/multiplayerClient';
+import {
+  GameOptions,
   HATS,
   HatId,
   HudSnapshot,
   LobbyConfig,
   MeetingState,
+  MpRoomState,
   OUTFITS,
   OutfitId,
   Role,
@@ -23,7 +36,10 @@ import {
   TaskStation,
 } from './game/types';
 
+type MenuView = 'main' | 'singleplayer' | 'multiplayer';
+
 const APPEARANCE_STORAGE_KEY = 'orbit_breach_appearance_v1';
+const OPTIONS_STORAGE_KEY = 'orbit_breach_options_v1';
 
 function loadSavedAppearance(): {
   colorId: string;
@@ -66,10 +82,37 @@ function saveAppearance(colorId: string, hatId: HatId, outfitId: OutfitId) {
   }
 }
 
+function loadSavedOptions(): GameOptions {
+  try {
+    const raw = localStorage.getItem(OPTIONS_STORAGE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<GameOptions>;
+      return {
+        muted: Boolean(p.muted),
+        volume: typeof p.volume === 'number' ? p.volume : 0.8,
+        cameraSensitivity:
+          typeof p.cameraSensitivity === 'number' ? p.cameraSensitivity : 1.0,
+        cameraFov: typeof p.cameraFov === 'number' ? p.cameraFov : 58,
+        graphicsQuality: p.graphicsQuality === 'balanced' ? 'balanced' : 'high',
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    muted: false,
+    volume: 0.8,
+    cameraSensitivity: 1.0,
+    cameraFov: 58,
+    graphicsQuality: 'high',
+  };
+}
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ThirdPersonEngine | null>(null);
 
+  const [menuView, setMenuView] = useState<MenuView>('main');
   const [lobbyConfig, setLobbyConfig] = useState<LobbyConfig>(() => {
     const saved = loadSavedAppearance();
     return {
@@ -83,16 +126,37 @@ export default function App() {
     };
   });
 
+  const [options, setOptions] = useState<GameOptions>(() => loadSavedOptions());
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [quitOpen, setQuitOpen] = useState(false);
+
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [activeTask, setActiveTask] = useState<TaskStation | null>(null);
   const [meeting, setMeeting] = useState<MeetingState | null>(null);
   const [gameOver, setGameOver] = useState<{ winner: Role; reason: string } | null>(null);
   const [roleBanner, setRoleBanner] = useState<Role | null>(null);
-  const [muted, setMuted] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<DeltaDiff | null>(null);
+
+  // Multiplayer State
+  const [mpServerUrl, setMpServerUrl] = useState<string>(() => getDefaultServerUrl());
+  const [mpStatus, setMpStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const [mpRoom, setMpRoom] = useState<MpRoomState | null>(null);
+  const [mpPlayerId, setMpPlayerId] = useState<string | null>(null);
+  const [mpError, setMpError] = useState<string | null>(null);
+
+  useEffect(() => {
+    soundEngine.muted = options.muted;
+    soundEngine.volume = options.volume;
+    engineRef.current?.applyOptions(options);
+    try {
+      localStorage.setItem(OPTIONS_STORAGE_KEY, JSON.stringify(options));
+    } catch {
+      // ignore
+    }
+  }, [options]);
 
   useEffect(() => {
     const updater = window.orbitUpdater;
@@ -160,6 +224,16 @@ export default function App() {
         setMeeting(null);
         setGameOver({ winner, reason });
       },
+      onMpMove: (x, z, rotationY, walkPhase) => {
+        mpClient.sendMove(x, z, rotationY, walkPhase);
+      },
+      onMpCompleteTask: (taskId) => mpClient.completeTask(taskId),
+      onMpKill: (targetId) => mpClient.kill(targetId),
+      onMpVent: (inVent, ventId, x, z) => mpClient.vent(inVent, ventId, x, z),
+      onMpSabotage: (type) => mpClient.sabotage(type),
+      onMpFixSabotage: () => mpClient.fixSabotage(),
+      onMpReport: (bodyId) => mpClient.reportBody(bodyId),
+      onMpEmergency: () => mpClient.emergency(),
     });
 
     const initialSaved = loadSavedAppearance();
@@ -168,6 +242,7 @@ export default function App() {
       initialSaved.hatId,
       initialSaved.outfitId
     );
+    engine.applyOptions(loadSavedOptions());
 
     engineRef.current = engine;
 
@@ -190,6 +265,134 @@ export default function App() {
     };
   }, []);
 
+  // Wire Multiplayer WebSocket Events
+  useEffect(() => {
+    mpClient.setEvents({
+      onStatusChange: (status) => setMpStatus(status),
+      onJoined: (playerId, room) => {
+        setMpError(null);
+        setMpPlayerId(playerId);
+        setMpRoom(room);
+      },
+      onRoomState: (room) => {
+        setMpRoom(room);
+      },
+      onMatchStarted: (world) => {
+        const engine = engineRef.current;
+        const pid = mpClient.playerId;
+        if (!engine || !pid) return;
+        soundEngine.playClick();
+        setMpError(null);
+        setGameOver(null);
+        setMeeting(null);
+        setActiveTask(null);
+        setWardrobeOpen(false);
+        engine.startMultiplayerGame(world, pid);
+        const me = world.actors.find((a) => a.id === pid);
+        if (me) {
+          setRoleBanner(me.role);
+          window.setTimeout(() => setRoleBanner(null), 3200);
+        }
+      },
+      onWorldUpdate: (world) => {
+        const engine = engineRef.current;
+        if (!engine) return;
+        engine.applyMultiplayerSnapshot(world);
+
+        if (world.phase === 'meeting' && world.meeting) {
+          setActiveTask(null);
+          setWardrobeOpen(false);
+          setMeeting(world.meeting);
+        } else {
+          setMeeting(null);
+        }
+
+        if (world.phase === 'gameover' && world.winner) {
+          setActiveTask(null);
+          setWardrobeOpen(false);
+          setMeeting(null);
+          setGameOver({ winner: world.winner, reason: world.winReason });
+        }
+      },
+      onReturnedLobby: (room) => {
+        setMpRoom(room);
+        setGameOver(null);
+        setMeeting(null);
+        setActiveTask(null);
+        setWardrobeOpen(false);
+        engineRef.current?.returnToLobby();
+      },
+      onKilled: (payload) => {
+        if (payload.victimId === mpClient.playerId) {
+          soundEngine.playKill();
+        }
+      },
+      onSabotageStarted: () => {
+        soundEngine.playSabotagePulse();
+      },
+      onLeft: () => {
+        setMpRoom(null);
+        setMpPlayerId(null);
+        if (engineRef.current?.mode === 'multiplayer') {
+          setGameOver(null);
+          setMeeting(null);
+          setActiveTask(null);
+          engineRef.current.returnToLobby();
+        }
+      },
+      onError: (msg) => {
+        setMpError(msg);
+      },
+    });
+  }, []);
+
+  const ensureMpConnected = useCallback(async () => {
+    setMpError(null);
+    if (mpClient.status === 'connected') return true;
+    try {
+      saveServerUrl(mpServerUrl);
+      await mpClient.connect(mpServerUrl);
+      return true;
+    } catch (err) {
+      setMpError(err instanceof Error ? err.message : 'Unable to connect to server.');
+      return false;
+    }
+  }, [mpServerUrl]);
+
+  const handleOpenMultiplayer = useCallback(async () => {
+    soundEngine.playClick();
+    setMenuView('multiplayer');
+    await ensureMpConnected();
+  }, [ensureMpConnected]);
+
+  const handleCreateRoom = useCallback(async () => {
+    soundEngine.playClick();
+    const ok = await ensureMpConnected();
+    if (!ok) return;
+    mpClient.createRoom(
+      lobbyConfig.playerName,
+      lobbyConfig.playerColorId,
+      lobbyConfig.playerHatId,
+      lobbyConfig.playerOutfitId
+    );
+  }, [ensureMpConnected, lobbyConfig]);
+
+  const handleJoinRoom = useCallback(
+    async (code: string) => {
+      soundEngine.playClick();
+      const ok = await ensureMpConnected();
+      if (!ok) return;
+      mpClient.joinRoom(
+        code,
+        lobbyConfig.playerName,
+        lobbyConfig.playerColorId,
+        lobbyConfig.playerHatId,
+        lobbyConfig.playerOutfitId
+      );
+    },
+    [ensureMpConnected, lobbyConfig]
+  );
+
   const handleLobbyConfigChange = useCallback((next: LobbyConfig) => {
     setLobbyConfig(next);
     saveAppearance(next.playerColorId, next.playerHatId, next.playerOutfitId);
@@ -203,15 +406,35 @@ export default function App() {
   const handleAppearanceChange = useCallback(
     (colorId: string, hatId: HatId, outfitId: OutfitId) => {
       saveAppearance(colorId, hatId, outfitId);
-      setLobbyConfig((prev) => ({
-        ...prev,
-        playerColorId: colorId,
-        playerHatId: hatId,
-        playerOutfitId: outfitId,
-      }));
+      setLobbyConfig((prev) => {
+        if (mpClient.status === 'connected' && mpRoom) {
+          mpClient.updateAppearance(prev.playerName, colorId, hatId, outfitId);
+        }
+        return {
+          ...prev,
+          playerColorId: colorId,
+          playerHatId: hatId,
+          playerOutfitId: outfitId,
+        };
+      });
       engineRef.current?.updatePlayerAppearance(colorId, hatId, outfitId);
     },
-    []
+    [mpRoom]
+  );
+
+  const handleMpNameChange = useCallback(
+    (name: string) => {
+      setLobbyConfig((prev) => ({ ...prev, playerName: name }));
+      if (mpClient.status === 'connected' && mpRoom) {
+        mpClient.updateAppearance(
+          name,
+          lobbyConfig.playerColorId,
+          lobbyConfig.playerHatId,
+          lobbyConfig.playerOutfitId
+        );
+      }
+    },
+    [lobbyConfig, mpRoom]
   );
 
   const handleCloseWardrobe = useCallback(() => {
@@ -242,15 +465,39 @@ export default function App() {
     setMeeting(null);
     setActiveTask(null);
     setWardrobeOpen(false);
+    if (engineRef.current?.mode === 'multiplayer') {
+      if (mpRoom && mpPlayerId && mpRoom.hostId === mpPlayerId) {
+        mpClient.returnToLobby();
+      } else {
+        mpClient.leaveRoom();
+        engineRef.current?.returnToLobby();
+      }
+      setMenuView('multiplayer');
+      return;
+    }
     engineRef.current?.returnToLobby();
-  }, []);
+  }, [mpRoom, mpPlayerId]);
 
   const handleToggleMute = useCallback(() => {
-    soundEngine.muted = !soundEngine.muted;
-    setMuted(soundEngine.muted);
+    setOptions((prev) => ({ ...prev, muted: !prev.muted }));
+  }, []);
+
+  const handleQuitApp = useCallback(async () => {
+    soundEngine.playClick();
+    if (window.orbitApp?.quit) {
+      await window.orbitApp.quit();
+      return;
+    }
+    if (Capacitor.isNativePlatform()) {
+      await CapApp.exitApp();
+      return;
+    }
+    setQuitOpen(true);
   }, []);
 
   const phase = hud?.phase ?? 'lobby';
+  const isMultiplayer = engineRef.current?.mode === 'multiplayer';
+  const isMpHost = Boolean(mpRoom && mpPlayerId && mpRoom.hostId === mpPlayerId);
   const connectedVents = engineRef.current?.getConnectedVents() ?? [];
   const activePlayerSummary = hud?.actorsSummary.find((a) => a.isPlayer);
   const currentWardrobeColorId =
@@ -284,14 +531,73 @@ export default function App() {
         </div>
       )}
 
-      {phase === 'lobby' && (
+      {phase === 'lobby' && menuView === 'main' && (
+        <MainMenuScreen
+          playerName={lobbyConfig.playerName}
+          availableUpdate={availableUpdate}
+          onSingleplayer={() => {
+            soundEngine.playClick();
+            setMenuView('singleplayer');
+          }}
+          onMultiplayer={handleOpenMultiplayer}
+          onWardrobe={() => {
+            soundEngine.playClick();
+            setWardrobeOpen(true);
+          }}
+          onOptions={() => {
+            soundEngine.playClick();
+            setOptionsOpen(true);
+          }}
+          onOpenUpdates={() => setUpdatesOpen(true)}
+          onQuit={handleQuitApp}
+        />
+      )}
+
+      {phase === 'lobby' && menuView === 'singleplayer' && (
         <LobbyScreen
           config={lobbyConfig}
           availableUpdate={availableUpdate}
           onChange={handleLobbyConfigChange}
           onStart={handleStartGame}
+          onBack={() => {
+            soundEngine.playClick();
+            setMenuView('main');
+          }}
           onOpenUpdates={() => setUpdatesOpen(true)}
           onOpenWardrobe={() => setWardrobeOpen(true)}
+        />
+      )}
+
+      {phase === 'lobby' && menuView === 'multiplayer' && (
+        <MultiplayerScreen
+          playerName={lobbyConfig.playerName}
+          colorId={lobbyConfig.playerColorId}
+          hatId={lobbyConfig.playerHatId}
+          outfitId={lobbyConfig.playerOutfitId}
+          status={mpStatus}
+          serverUrl={mpServerUrl}
+          room={mpRoom}
+          localPlayerId={mpPlayerId}
+          error={mpError}
+          onChangeName={handleMpNameChange}
+          onChangeServerUrl={(url) => {
+            setMpServerUrl(url);
+            saveServerUrl(url);
+          }}
+          onConnect={ensureMpConnected}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+          onLeaveRoom={() => {
+            soundEngine.playClick();
+            mpClient.leaveRoom();
+          }}
+          onUpdateImpostors={(count) => mpClient.updateSettings(count)}
+          onStartMatch={() => mpClient.startGame()}
+          onOpenWardrobe={() => setWardrobeOpen(true)}
+          onBack={() => {
+            soundEngine.playClick();
+            setMenuView('main');
+          }}
         />
       )}
 
@@ -305,6 +611,17 @@ export default function App() {
         />
       )}
 
+      {optionsOpen && (
+        <OptionsModal
+          options={options}
+          onChange={setOptions}
+          onOpenUpdates={() => setUpdatesOpen(true)}
+          onClose={() => setOptionsOpen(false)}
+        />
+      )}
+
+      {quitOpen && <QuitModal onResume={() => setQuitOpen(false)} />}
+
       {updatesOpen && (
         <UpdateModal
           initialDiff={availableUpdate}
@@ -315,7 +632,7 @@ export default function App() {
       {(phase === 'playing' || phase === 'task_modal') && hud && (
         <GameHUD
           hud={hud}
-          muted={muted}
+          muted={options.muted}
           connectedVents={connectedVents}
           onToggleMute={handleToggleMute}
           onResetCamera={() => engineRef.current?.resetCamera()}
@@ -372,7 +689,10 @@ export default function App() {
         <MeetingModal
           meeting={meeting}
           actors={engineRef.current.actors}
-          playerId="player"
+          playerId={isMultiplayer ? mpPlayerId ?? 'player' : 'player'}
+          isMultiplayer={isMultiplayer}
+          onMpChat={(text) => mpClient.sendChat(text)}
+          onMpVote={(targetId) => mpClient.vote(targetId)}
           onUpdateMeeting={setMeeting}
           onCompleteMeeting={(ejectedId) => {
             setMeeting(null);
@@ -387,7 +707,15 @@ export default function App() {
           winner={gameOver.winner}
           winReason={gameOver.reason}
           hud={hud}
-          onPlayAgain={handleStartGame}
+          canPlayAgain={!isMultiplayer || isMpHost}
+          backLabel={isMultiplayer ? 'Room Lobby' : 'Lobby Setup'}
+          onPlayAgain={() => {
+            if (isMultiplayer) {
+              mpClient.startGame();
+            } else {
+              handleStartGame();
+            }
+          }}
           onBackToLobby={handleBackToLobby}
         />
       )}

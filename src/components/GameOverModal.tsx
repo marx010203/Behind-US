@@ -6,6 +6,8 @@ interface GameOverModalProps {
   winner: Role;
   winReason: string;
   hud: HudSnapshot;
+  canPlayAgain?: boolean;
+  backLabel?: string;
   onPlayAgain: () => void;
   onBackToLobby: () => void;
 }
@@ -14,6 +16,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   winner,
   winReason,
   hud,
+  canPlayAgain = true,
+  backLabel = 'Lobby Setup',
   onPlayAgain,
   onBackToLobby,
 }) => {
@@ -76,16 +80,18 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             onClick={onBackToLobby}
             className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-slate-200 hover:bg-slate-800"
           >
-            Lobby Setup
+            {backLabel}
           </button>
-          <button
-            type="button"
-            onClick={onPlayAgain}
-            className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-cyan-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Play Again</span>
-          </button>
+          {canPlayAgain && (
+            <button
+              type="button"
+              onClick={onPlayAgain}
+              className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-cyan-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Play Again</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

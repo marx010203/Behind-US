@@ -1,4 +1,4 @@
-import { RoomId, RoomZone, TaskStation, VentNode, WallBox, Waypoint } from './types';
+import type { RoomId, RoomZone, TaskStation, VentNode, WallBox, Waypoint } from './types.ts';
 
 // Walkable zones (rooms + hallways) forming a multi-loop orbital station
 export const ROOM_ZONES: RoomZone[] = [

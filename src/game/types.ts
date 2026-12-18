@@ -272,3 +272,72 @@ export interface HudSnapshot {
   winner: Role | null;
   winReason: string;
 }
+
+export interface GameOptions {
+  muted: boolean;
+  volume: number; // 0.0 to 1.0
+  cameraSensitivity: number; // 0.5 to 2.0
+  cameraFov: number; // 50 to 75
+  graphicsQuality: 'high' | 'balanced';
+}
+
+export interface MpLobbyPlayer {
+  id: string;
+  name: string;
+  colorId: string;
+  hatId: HatId;
+  outfitId: OutfitId;
+  isHost: boolean;
+}
+
+export interface MpRoomState {
+  code: string;
+  hostId: string;
+  phase: 'lobby' | 'playing' | 'meeting' | 'gameover';
+  impostorCount: number;
+  players: MpLobbyPlayer[];
+}
+
+export interface MpActorSnapshot {
+  id: string;
+  name: string;
+  colorId: string;
+  hatId: HatId;
+  outfitId: OutfitId;
+  role: Role;
+  alive: boolean;
+  x: number;
+  z: number;
+  rotationY: number;
+  walkPhase: number;
+  currentRoomName: string;
+  inVent: boolean;
+  currentVentId: string | null;
+  killCooldown: number;
+  assignedTaskIds: string[];
+  completedTaskIds: string[];
+}
+
+export interface MpWorldSnapshot {
+  code: string;
+  phase: 'playing' | 'meeting' | 'gameover';
+  actors: MpActorSnapshot[];
+  bodies: DeadBody[];
+  sabotage: SabotageState;
+  sabotageCooldown: number;
+  emergencyCooldown: number;
+  tasksCompleted: number;
+  tasksTotal: number;
+  meeting: MeetingState | null;
+  winner: Role | null;
+  winReason: string;
+}
+
+declare global {
+  interface Window {
+    orbitApp?: {
+      quit: () => Promise<void>;
+    };
+  }
+}
+

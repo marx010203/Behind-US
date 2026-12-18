@@ -1,6 +1,15 @@
 import React from 'react';
 import { HATS, LobbyConfig, OUTFITS, SUIT_COLORS } from '../game/types';
-import { Shield, Skull, Shuffle, Play, FolderSync, Download, Shirt } from 'lucide-react';
+import {
+  ArrowLeft,
+  Shield,
+  Skull,
+  Shuffle,
+  Play,
+  FolderSync,
+  Download,
+  Shirt,
+} from 'lucide-react';
 import { DeltaDiff, formatBytes } from './UpdateModal';
 
 interface LobbyScreenProps {
@@ -8,6 +17,7 @@ interface LobbyScreenProps {
   availableUpdate?: DeltaDiff | null;
   onChange: (next: LobbyConfig) => void;
   onStart: () => void;
+  onBack: () => void;
   onOpenUpdates: () => void;
   onOpenWardrobe: () => void;
 }
@@ -17,6 +27,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   availableUpdate,
   onChange,
   onStart,
+  onBack,
   onOpenUpdates,
   onOpenWardrobe,
 }) => {
@@ -65,6 +76,20 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
       {/* Left-docked Setup Panel leaving center/right 3D preview clear */}
       <div className="pointer-events-auto w-full max-w-md rounded-xl border border-slate-800 bg-[#0b111e]/95 p-5 shadow-2xl">
+        <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2.5">
+          <button
+            type="button"
+            onClick={onBack}
+            className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Main Menu</span>
+          </button>
+          <span className="text-xs font-semibold text-cyan-400">
+            Singleplayer Setup
+          </span>
+        </div>
+
         <div className="space-y-4">
           {/* Player Callsign */}
           <div>

@@ -25,11 +25,13 @@ import { ProceduralTextures, createProceduralTextures } from './textures';
 import {
   CrewActor,
   DeadBody,
+  GameOptions,
   GamePhase,
   HATS,
   HatId,
   HudSnapshot,
   LobbyConfig,
+  MpWorldSnapshot,
   OUTFITS,
   OutfitId,
   ProximityPrompt,
@@ -67,6 +69,14 @@ export interface EngineCallbacks {
     body?: DeadBody
   ) => void;
   onGameOver: (winner: Role, reason: string) => void;
+  onMpMove?: (x: number, z: number, rotationY: number, walkPhase: number) => void;
+  onMpCompleteTask?: (taskId: string) => void;
+  onMpKill?: (targetId: string) => void;
+  onMpVent?: (inVent: boolean, ventId: string | null, x: number, z: number) => void;
+  onMpSabotage?: (type: Exclude<SabotageType, null>) => void;
+  onMpFixSabotage?: () => void;
+  onMpReport?: (bodyId: string) => void;
+  onMpEmergency?: () => void;
 }
 
 export class ThirdPersonEngine {
@@ -96,6 +106,8 @@ export class ThirdPersonEngine {
   private lobbyPreviewOutfitId: OutfitId = 'standard';
 
   // Game State
+  public mode: 'singleplayer' | 'multiplayer' = 'singleplayer';
+  private localPlayerId = 'player';
   public phase: GamePhase = 'lobby';
   public actors: CrewActor[] = [];
   public bodies: DeadBody[] = [];
@@ -108,12 +120,14 @@ export class ThirdPersonEngine {
   private totalTasksCompleted = 0;
   private elapsedTime = 0;
   private hudEmitAccum = 0;
+  private mpMoveAccum = 0;
   private footstepAccum = 0;
   private sabotagePulseAccum = 0;
 
   // Controls & Camera Orbit
   private keys: Record<string, boolean> = {};
   private joystickMove = { x: 0, y: 0 };
+  private cameraSensitivity = 1.0;
   private camYaw = Math.PI; // Facing -Z into station initially
   private camPitch = 0.48;
   private camDist = 6.2;
@@ -160,6 +174,7 @@ export class ThirdPersonEngine {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h);
+    this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -286,7 +301,24 @@ export class ThirdPersonEngine {
     this.emitHud();
   }
 
+  public applyOptions(options: GameOptions) {
+    this.cameraSensitivity = options.cameraSensitivity;
+    this.camera.fov = options.cameraFov;
+    this.camera.updateProjectionMatrix();
+
+    if (!this.isSoftwareGl) {
+      const high = options.graphicsQuality === 'high';
+      this.renderer.shadowMap.enabled = high;
+      this.keyLight.castShadow = high;
+      this.renderer.setPixelRatio(
+        high ? Math.min(window.devicePixelRatio, 2) : Math.min(window.devicePixelRatio, 1.25)
+      );
+    }
+  }
+
   public startGame(config: LobbyConfig) {
+    this.mode = 'singleplayer';
+    this.localPlayerId = 'player';
     // Clear existing actor & body meshes
     this.actorRigs.forEach((rig) => this.scene.remove(rig.group));
     this.actorRigs.clear();
@@ -454,7 +486,187 @@ export class ThirdPersonEngine {
     this.emitHud();
   }
 
+  public startMultiplayerGame(world: MpWorldSnapshot, localPlayerId: string) {
+    this.mode = 'multiplayer';
+    this.localPlayerId = localPlayerId;
+    this.actorRigs.forEach((rig) => this.scene.remove(rig.group));
+    this.actorRigs.clear();
+    this.bodyMeshes.forEach((m) => this.scene.remove(m));
+    this.bodyMeshes.clear();
+    this.actors = [];
+    this.bodies = [];
+
+    if (this.lobbyPreviewRig) {
+      this.lobbyPreviewRig.group.visible = false;
+    }
+
+    this.elapsedTime = 0;
+    this.winner = null;
+    this.winReason = '';
+    this.applyMultiplayerSnapshot(world);
+
+    const p = this.getPlayer();
+    this.camYaw = Math.PI;
+    this.camPitch = 0.46;
+    this.camDist = 6.2;
+    this.currentCamPos.set(p?.x ?? 0, 4.5, (p?.z ?? 4.5) + 6);
+    this.phase = 'playing';
+    this.emitHud();
+  }
+
+  public applyMultiplayerSnapshot(world: MpWorldSnapshot) {
+    if (this.mode !== 'multiplayer') return;
+
+    const existingMap = new Map(this.actors.map((a) => [a.id, a]));
+    const nextIds = new Set(world.actors.map((a) => a.id));
+
+    // Remove disconnected players
+    for (const oldActor of this.actors) {
+      if (!nextIds.has(oldActor.id)) {
+        const rig = this.actorRigs.get(oldActor.id);
+        if (rig) this.scene.remove(rig.group);
+        this.actorRigs.delete(oldActor.id);
+      }
+    }
+
+    const nextActors: CrewActor[] = [];
+    for (const snap of world.actors) {
+      const suit = SUIT_COLORS.find((c) => c.id === snap.colorId) ?? SUIT_COLORS[0];
+      const isMe = snap.id === this.localPlayerId;
+      const prev = existingMap.get(snap.id);
+
+      if (prev) {
+        const appearanceChanged =
+          prev.color.id !== suit.id ||
+          prev.hatId !== snap.hatId ||
+          prev.outfitId !== snap.outfitId;
+
+        prev.name = snap.name;
+        prev.color = suit;
+        prev.hatId = snap.hatId;
+        prev.outfitId = snap.outfitId;
+        prev.role = snap.role;
+        prev.alive = snap.alive;
+        prev.inVent = snap.inVent;
+        prev.currentVentId = snap.currentVentId;
+        prev.killCooldown = snap.killCooldown;
+        prev.assignedTaskIds = snap.assignedTaskIds;
+        prev.completedTaskIds = snap.completedTaskIds;
+        prev.currentRoomName = snap.currentRoomName;
+
+        // If local player was teleported by meeting or kill, snap; otherwise keep smooth client movement
+        if (!isMe || world.phase === 'meeting' || Math.hypot(prev.x - snap.x, prev.z - snap.z) > 4.5) {
+          prev.x = snap.x;
+          prev.z = snap.z;
+          if (!isMe) {
+            prev.rotationY = snap.rotationY;
+            prev.walkPhase = snap.walkPhase;
+          }
+        }
+
+        const rig = this.actorRigs.get(prev.id);
+        if (rig && appearanceChanged) {
+          applyRigAppearance(rig, suit, snap.hatId, snap.outfitId);
+        }
+        nextActors.push(prev);
+      } else {
+        const actor: CrewActor = {
+          id: snap.id,
+          name: snap.name,
+          color: suit,
+          hatId: snap.hatId,
+          outfitId: snap.outfitId,
+          role: snap.role,
+          alive: snap.alive,
+          isPlayer: isMe,
+          x: snap.x,
+          z: snap.z,
+          rotationY: snap.rotationY,
+          speed: 5.7,
+          walkPhase: snap.walkPhase,
+          currentRoom: getRoomAt(snap.x, snap.z).id,
+          currentRoomName: snap.currentRoomName,
+          inVent: snap.inVent,
+          currentVentId: snap.currentVentId,
+          killCooldown: snap.killCooldown,
+          path: [],
+          targetWaypointId: null,
+          pauseTimer: 0,
+          assignedTaskIds: snap.assignedTaskIds,
+          completedTaskIds: snap.completedTaskIds,
+          sightings: [],
+          sawKillById: null,
+          sawKillRoom: null,
+          fakeTaskTimer: 0,
+        };
+
+        const rig = createCrewmateMesh(
+          actor.color,
+          this.textures.contactShadow,
+          this.isSoftwareGl
+        );
+        rig.group.position.set(actor.x, 0, actor.z);
+        applyRigAppearance(rig, actor.color, actor.hatId, actor.outfitId);
+        const myRole = world.actors.find((x) => x.id === this.localPlayerId)?.role;
+        if (myRole === 'impostor' && actor.role === 'impostor') {
+          (rig.ringMesh.material as THREE.MeshBasicMaterial).color.setHex(0xef4444);
+          (rig.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.72;
+        } else if (actor.isPlayer) {
+          (rig.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.65;
+        } else {
+          (rig.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.18;
+        }
+        this.scene.add(rig.group);
+        this.actorRigs.set(actor.id, rig);
+        nextActors.push(actor);
+      }
+    }
+
+    this.actors = nextActors;
+
+    // Sync bodies
+    const nextBodyIds = new Set(world.bodies.map((b) => b.id));
+    for (const [bId, mesh] of this.bodyMeshes.entries()) {
+      if (!nextBodyIds.has(bId)) {
+        this.scene.remove(mesh);
+        this.bodyMeshes.delete(bId);
+      }
+    }
+    for (const body of world.bodies) {
+      if (!this.bodyMeshes.has(body.id)) {
+        const mesh = createDeadBodyMesh(body.color, this.textures.contactShadow);
+        mesh.position.set(body.x, 0, body.z);
+        mesh.rotation.y = body.rotationY;
+        this.scene.add(mesh);
+        this.bodyMeshes.set(body.id, mesh);
+      }
+    }
+    this.bodies = world.bodies;
+
+    this.sabotage = world.sabotage;
+    this.sabotageCooldown = world.sabotageCooldown;
+    this.emergencyCooldown = world.emergencyCooldown;
+    this.totalTasksCompleted = world.tasksCompleted;
+    this.totalTasksTarget = world.tasksTotal;
+    this.winner = world.winner;
+    this.winReason = world.winReason;
+
+    if (world.phase === 'gameover') {
+      this.phase = 'gameover';
+    } else if (world.phase === 'meeting') {
+      this.phase = 'meeting';
+    } else if (this.phase !== 'task_modal') {
+      this.phase = 'playing';
+    }
+
+    this.updateTaskBeacons();
+    this.updateSabotageBeacons();
+    this.emitHud();
+  }
+
   public returnToLobby() {
+    this.mode = 'singleplayer';
+    this.localPlayerId = 'player';
     this.actorRigs.forEach((rig) => this.scene.remove(rig.group));
     this.actorRigs.clear();
     this.bodyMeshes.forEach((m) => this.scene.remove(m));
@@ -472,7 +684,7 @@ export class ThirdPersonEngine {
   }
 
   public getPlayer(): CrewActor | undefined {
-    return this.actors.find((a) => a.isPlayer);
+    return this.actors.find((a) => a.id === this.localPlayerId) ?? this.actors.find((a) => a.isPlayer);
   }
 
   public setMoveInput(x: number, y: number) {
@@ -495,9 +707,13 @@ export class ThirdPersonEngine {
     }
     soundEngine.playTaskComplete();
     this.phase = 'playing';
-    this.recomputeTaskProgress();
     this.updateTaskBeacons();
-    this.checkWinConditions();
+    if (this.mode === 'multiplayer') {
+      this.callbacks.onMpCompleteTask?.(taskId);
+    } else {
+      this.recomputeTaskProgress();
+      this.checkWinConditions();
+    }
     this.emitHud();
   }
 
@@ -506,6 +722,12 @@ export class ThirdPersonEngine {
     if (!p || !p.alive || p.role !== 'impostor' || p.killCooldown > 0 || p.inVent) return;
     const prompts = this.computePrompts(p);
     if (!prompts.nearestVictim) return;
+
+    if (this.mode === 'multiplayer') {
+      soundEngine.playKill();
+      this.callbacks.onMpKill?.(prompts.nearestVictim.id);
+      return;
+    }
 
     this.executeKill(p, prompts.nearestVictim);
     p.killCooldown = 20;
@@ -532,6 +754,9 @@ export class ThirdPersonEngine {
 
     const rig = this.actorRigs.get(p.id);
     if (rig) rig.group.visible = !p.inVent;
+    if (this.mode === 'multiplayer') {
+      this.callbacks.onMpVent?.(p.inVent, p.currentVentId, p.x, p.z);
+    }
     this.emitHud();
   }
 
@@ -547,6 +772,9 @@ export class ThirdPersonEngine {
     p.currentRoom = room.id;
     p.currentRoomName = room.name;
     soundEngine.playVent();
+    if (this.mode === 'multiplayer') {
+      this.callbacks.onMpVent?.(true, dest.id, p.x, p.z);
+    }
     this.emitHud();
   }
 
@@ -563,6 +791,11 @@ export class ThirdPersonEngine {
     if (!p || !p.alive || p.inVent) return;
     const prompts = this.computePrompts(p);
     if (prompts.nearestBody) {
+      if (this.mode === 'multiplayer') {
+        soundEngine.playEmergencyAlarm();
+        this.callbacks.onMpReport?.(prompts.nearestBody.id);
+        return;
+      }
       this.triggerMeeting('body', p, prompts.nearestBody);
     }
   }
@@ -572,6 +805,11 @@ export class ThirdPersonEngine {
     if (!p || !p.alive || this.emergencyCooldown > 0 || this.sabotage.type) return;
     const prompts = this.computePrompts(p);
     if (prompts.nearEmergencyButton) {
+      if (this.mode === 'multiplayer') {
+        soundEngine.playEmergencyAlarm();
+        this.callbacks.onMpEmergency?.();
+        return;
+      }
       this.triggerMeeting('emergency', p);
     }
   }
@@ -600,12 +838,17 @@ export class ThirdPersonEngine {
       return;
     }
     if (prompts.nearEmergencyButton && this.emergencyCooldown <= 0 && !this.sabotage.type) {
-      this.triggerMeeting('emergency', p);
+      this.playerCallEmergencyMeeting();
     }
   }
 
   public triggerSabotage(type: Exclude<SabotageType, null>) {
     if (this.sabotage.type || this.sabotageCooldown > 0) return;
+    if (this.mode === 'multiplayer') {
+      soundEngine.playSabotagePulse();
+      this.callbacks.onMpSabotage?.(type);
+      return;
+    }
     this.sabotage = {
       type,
       timer: type === 'reactor' ? 35 : 0,
@@ -620,8 +863,12 @@ export class ThirdPersonEngine {
   private fixSabotage(fixer: CrewActor) {
     if (!this.sabotage.type) return;
     void fixer;
-    this.sabotage = { type: null, timer: 0, fixedByPlayer: true };
     soundEngine.playTaskComplete();
+    if (this.mode === 'multiplayer') {
+      this.callbacks.onMpFixSabotage?.();
+      return;
+    }
+    this.sabotage = { type: null, timer: 0, fixedByPlayer: true };
     this.updateSabotageBeacons();
     this.emitHud();
   }
@@ -1058,50 +1305,69 @@ export class ThirdPersonEngine {
     const dt = Math.min(0.05, this.clock.getDelta());
     this.elapsedTime += dt;
 
-    if (this.phase === 'playing') {
+    if (this.phase === 'playing' || (this.mode === 'multiplayer' && this.phase === 'task_modal')) {
       const p = this.getPlayer();
-      if (p && p.killCooldown > 0) {
-        p.killCooldown = Math.max(0, p.killCooldown - dt);
-      }
-      if (this.emergencyCooldown > 0) {
-        this.emergencyCooldown = Math.max(0, this.emergencyCooldown - dt);
-      }
-      if (this.sabotageCooldown > 0 && !this.sabotage.type) {
-        this.sabotageCooldown = Math.max(0, this.sabotageCooldown - dt);
-      }
+      if (this.mode === 'singleplayer') {
+        if (p && p.killCooldown > 0) {
+          p.killCooldown = Math.max(0, p.killCooldown - dt);
+        }
+        if (this.emergencyCooldown > 0) {
+          this.emergencyCooldown = Math.max(0, this.emergencyCooldown - dt);
+        }
+        if (this.sabotageCooldown > 0 && !this.sabotage.type) {
+          this.sabotageCooldown = Math.max(0, this.sabotageCooldown - dt);
+        }
 
-      if (this.sabotage.type === 'reactor') {
-        this.sabotage.timer = Math.max(0, this.sabotage.timer - dt);
+        if (this.sabotage.type === 'reactor') {
+          this.sabotage.timer = Math.max(0, this.sabotage.timer - dt);
+          this.sabotagePulseAccum += dt;
+          if (this.sabotagePulseAccum > 1.3) {
+            this.sabotagePulseAccum = 0;
+            soundEngine.playSabotagePulse();
+          }
+          if (this.sabotage.timer <= 0) {
+            this.checkWinConditions();
+          }
+        }
+      } else if (this.sabotage.type === 'reactor') {
         this.sabotagePulseAccum += dt;
         if (this.sabotagePulseAccum > 1.3) {
           this.sabotagePulseAccum = 0;
           soundEngine.playSabotagePulse();
         }
-        if (this.sabotage.timer <= 0) {
-          this.checkWinConditions();
+      }
+
+      if (this.phase === 'playing') {
+        this.updatePlayerMovement(dt);
+        if (this.mode === 'multiplayer' && p) {
+          this.mpMoveAccum += dt;
+          if (this.mpMoveAccum >= 0.05) {
+            this.mpMoveAccum = 0;
+            this.callbacks.onMpMove?.(p.x, p.z, p.rotationY, p.walkPhase);
+          }
         }
       }
 
-      this.updatePlayerMovement(dt);
-
-      updateAiBots(
-        dt,
-        this.elapsedTime,
-        this.actors,
-        this.bodies,
-        this.sabotage,
-        this.sabotageCooldown,
-        {
-          onKill: (killer, victim) => this.executeKill(killer, victim),
-          onReportBody: (reporter, body) => this.triggerMeeting('body', reporter, body),
-          onTriggerSabotage: (type) => this.triggerSabotage(type),
-          onFixSabotage: (fixer) => this.fixSabotage(fixer),
-          onBotTaskDone: () => {
-            this.recomputeTaskProgress();
-            this.checkWinConditions();
-          },
-        }
-      );
+      if (this.mode === 'singleplayer') {
+        updateAiBots(
+          dt,
+          this.elapsedTime,
+          this.actors,
+          this.bodies,
+          this.sabotage,
+          this.sabotageCooldown,
+          {
+            onKill: (killer, victim) => this.executeKill(killer, victim),
+            onReportBody: (reporter, body) => this.triggerMeeting('body', reporter, body),
+            onTriggerSabotage: (type) => this.triggerSabotage(type),
+            onFixSabotage: (fixer) => this.fixSabotage(fixer),
+            onBotTaskDone: () => {
+              this.recomputeTaskProgress();
+              this.checkWinConditions();
+            },
+          }
+        );
+      }
 
       this.updateActorVisuals(dt);
 
@@ -1255,8 +1521,12 @@ export class ThirdPersonEngine {
     const dy = e.clientY - this.lastPointer.y;
     this.lastPointer = { x: e.clientX, y: e.clientY };
 
-    this.camYaw -= dx * 0.0065;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.005, 0.22, 1.15);
+    this.camYaw -= dx * 0.0065 * this.cameraSensitivity;
+    this.camPitch = THREE.MathUtils.clamp(
+      this.camPitch + dy * 0.005 * this.cameraSensitivity,
+      0.22,
+      1.15
+    );
   }
 
   private handlePointerUp() {

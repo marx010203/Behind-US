@@ -383,6 +383,10 @@ app.whenReady().then(() => {
     return true;
   });
 
+  ipcMain.handle('app:quit', () => {
+    app.quit();
+  });
+
   createWindow();
 
   app.on('activate', () => {

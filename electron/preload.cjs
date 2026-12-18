@@ -13,3 +13,7 @@ contextBridge.exposeInMainWorld('orbitUpdater', {
     return () => ipcRenderer.removeListener('updater:progress', handler);
   },
 });
+
+contextBridge.exposeInMainWorld('orbitApp', {
+  quit: () => ipcRenderer.invoke('app:quit'),
+});

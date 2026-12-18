@@ -8,6 +8,9 @@ interface MeetingModalProps {
   meeting: MeetingState;
   actors: CrewActor[];
   playerId: string;
+  isMultiplayer?: boolean;
+  onMpChat?: (text: string) => void;
+  onMpVote?: (targetId: string | 'skip') => void;
   onUpdateMeeting: (next: MeetingState) => void;
   onCompleteMeeting: (ejectedId: string | null) => void;
 }
@@ -16,6 +19,9 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
   meeting,
   actors,
   playerId,
+  isMultiplayer = false,
+  onMpChat,
+  onMpVote,
   onUpdateMeeting,
   onCompleteMeeting,
 }) => {
@@ -24,8 +30,9 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
   const playerCanVote = Boolean(player?.alive);
   const playerVote = meeting.votes[playerId];
 
-  // Countdown timer for discussion -> voting -> results -> finish
+  // Countdown timer for discussion -> voting -> results -> finish (singleplayer only; server drives multiplayer)
   useEffect(() => {
+    if (isMultiplayer) return;
     const id = window.setTimeout(() => {
       if (meeting.phase === 'results') {
         if (meeting.timer <= 1) {
@@ -48,7 +55,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
     }, 1000);
 
     return () => clearTimeout(id);
-  }, [meeting]);
+  }, [meeting, isMultiplayer]);
 
   const finalizeVotes = (current: MeetingState) => {
     const fullVotes = computeAiVotes(actors, current.votes);
@@ -90,6 +97,12 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
 
   const handleVote = (targetId: string | 'skip') => {
     if (!playerCanVote || playerVote || meeting.phase === 'results') return;
+    if (isMultiplayer) {
+      if (meeting.phase !== 'voting') return;
+      soundEngine.playClick();
+      onMpVote?.(targetId);
+      return;
+    }
     soundEngine.playClick();
     const updatedVotes = { ...meeting.votes, [playerId]: targetId };
     const nextMeeting: MeetingState = { ...meeting, votes: updatedVotes };
@@ -101,6 +114,11 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
     const trimmed = text.trim();
     if (!trimmed || !player) return;
     soundEngine.playClick();
+    if (isMultiplayer) {
+      onMpChat?.(trimmed);
+      setChatInput('');
+      return;
+    }
     onUpdateMeeting({
       ...meeting,
       chat: [
@@ -243,7 +261,8 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {actors.map((a) => {
                     const votedForMe = playerVote === a.id;
-                    const disabled = !a.alive || !playerCanVote || Boolean(playerVote);
+                    const votingLocked = isMultiplayer && meeting.phase === 'discussing';
+                    const disabled = !a.alive || !playerCanVote || Boolean(playerVote) || votingLocked;
                     return (
                       <button
                         key={a.id}
@@ -293,11 +312,17 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
 
                 <div className="pt-2 flex items-center justify-between">
                   <span className="text-xs text-slate-400">
-                    Click a crewmate to cast your vote, or skip.
+                    {isMultiplayer && meeting.phase === 'discussing'
+                      ? `Voting opens in ${Math.max(0, Math.ceil(meeting.timer))}s`
+                      : 'Click a crewmate to cast your vote, or skip.'}
                   </span>
                   <button
                     type="button"
-                    disabled={!playerCanVote || Boolean(playerVote)}
+                    disabled={
+                      !playerCanVote ||
+                      Boolean(playerVote) ||
+                      (isMultiplayer && meeting.phase === 'discussing')
+                    }
                     onClick={() => handleVote('skip')}
                     className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-bold text-slate-100 hover:bg-slate-700 disabled:opacity-40"
                   >

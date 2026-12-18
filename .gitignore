@@ -4,6 +4,8 @@ build/
 dist/
 dist-delta/
 release/
+android/
+*.apk
 coverage/
 .DS_Store
 *.log

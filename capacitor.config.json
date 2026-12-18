@@ -1,0 +1,8 @@
+{
+  "appId": "com.orbitbreach.game",
+  "appName": "Orbit Breach",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
