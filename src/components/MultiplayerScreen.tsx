@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -9,14 +9,31 @@ import {
   Server,
   Shirt,
   Users,
+  Wifi,
 } from 'lucide-react';
-import { HATS, HatId, MpRoomState, OUTFITS, OutfitId, SUIT_COLORS } from '../game/types';
+import {
+  DEFAULT_CLOUD_SERVER,
+  NetworkAddressInfo,
+  fetchLocalNetworkInfo,
+} from '../game/multiplayerClient';
+import {
+  EnabledRolesConfig,
+  HATS,
+  HatId,
+  MpRoomState,
+  OUTFITS,
+  OutfitId,
+  PETS,
+  PetId,
+  SUIT_COLORS,
+} from '../game/types';
 
 interface MultiplayerScreenProps {
   playerName: string;
   colorId: string;
   hatId: HatId;
   outfitId: OutfitId;
+  petId: PetId;
   status: 'disconnected' | 'connecting' | 'connected';
   serverUrl: string;
   room: MpRoomState | null;
@@ -24,20 +41,28 @@ interface MultiplayerScreenProps {
   error: string | null;
   onChangeName: (name: string) => void;
   onChangeServerUrl: (url: string) => void;
-  onConnect: () => void;
+  onConnect: (overrideUrl?: string) => void;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onLeaveRoom: () => void;
-  onUpdateImpostors: (count: number) => void;
+  onUpdateSettings: (impostorCount: number, enabledRoles: EnabledRolesConfig) => void;
   onStartMatch: () => void;
   onOpenWardrobe: () => void;
   onBack: () => void;
 }
 
+const HOTSPOT_PRESETS = [
+  { label: 'Android Hotspot', url: 'http://192.168.43.1:3000' },
+  { label: 'Windows Hotspot', url: 'http://192.168.137.1:3000' },
+  { label: 'iPhone Hotspot', url: 'http://172.20.10.1:3000' },
+  { label: 'Cloud Server', url: DEFAULT_CLOUD_SERVER },
+];
+
 export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   playerName,
   hatId,
   outfitId,
+  petId,
   status,
   serverUrl,
   room,
@@ -49,25 +74,40 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   onCreateRoom,
   onJoinRoom,
   onLeaveRoom,
-  onUpdateImpostors,
+  onUpdateSettings,
   onStartMatch,
   onOpenWardrobe,
   onBack,
 }) => {
   const [joinCode, setJoinCode] = useState('');
-  const [showServerInput, setShowServerInput] = useState(false);
+  const [showHotspotPanel, setShowHotspotPanel] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [lanAddrs, setLanAddrs] = useState<NetworkAddressInfo[]>([]);
+
+  useEffect(() => {
+    if (!showHotspotPanel) return;
+    fetchLocalNetworkInfo().then(setLanAddrs).catch(() => {});
+  }, [showHotspotPanel]);
 
   const isHost = Boolean(room && localPlayerId && room.hostId === localPlayerId);
   const equippedHat = HATS.find((h) => h.id === hatId)?.name ?? 'No Hat';
   const equippedOutfit =
     OUTFITS.find((o) => o.id === outfitId)?.name ?? 'EVA Standard';
+  const equippedPet = PETS.find((p) => p.id === petId)?.name ?? 'No Pet';
 
-  const handleCopyCode = () => {
-    if (!room) return;
-    navigator.clipboard?.writeText(room.code).catch(() => {});
+  const handleCopyText = (val: string) => {
+    navigator.clipboard?.writeText(val).catch(() => {});
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  const toggleRole = (key: keyof EnabledRolesConfig) => {
+    if (!room) return;
+    const next: EnabledRolesConfig = {
+      ...room.enabledRoles,
+      [key]: !room.enabledRoles[key],
+    };
+    onUpdateSettings(room.impostorCount, next);
   };
 
   return (
@@ -79,28 +119,28 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             Orbit Breach
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Online Multiplayer · Real-Time Crew Rooms
+            Online & Hotspot LAN Multiplayer · Real-Time Crew Rooms
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setShowServerInput((v) => !v)}
-          className="pointer-events-auto flex items-center gap-2 rounded-lg border border-slate-700 bg-[#0b111e]/95 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-cyan-400"
+          onClick={() => setShowHotspotPanel((v) => !v)}
+          className="pointer-events-auto flex items-center gap-2 rounded-lg border border-slate-700 bg-[#0b111e]/95 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-cyan-400"
         >
-          <Server className="h-3.5 w-3.5 text-cyan-400" />
+          <Wifi className="h-3.5 w-3.5 text-cyan-400" />
           <span>
             {status === 'connected'
-              ? 'Server Connected'
+              ? 'Hotspot / Server Connected'
               : status === 'connecting'
                 ? 'Connecting...'
-                : 'Server Settings'}
+                : 'Hotspot & Server'}
           </span>
         </button>
       </div>
 
       {/* Left-docked Multiplayer Panel leaving 3D character showcase visible */}
-      <div className="pointer-events-auto w-full max-w-md rounded-xl border border-slate-800 bg-[#0b111e]/95 p-5 shadow-2xl">
+      <div className="pointer-events-auto w-full max-w-md rounded-xl border border-slate-800 bg-[#0b111e]/95 p-5 shadow-2xl max-h-[82vh] overflow-y-auto thin-scroll">
         <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2.5">
           <button
             type="button"
@@ -114,26 +154,76 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             <span>Main Menu</span>
           </button>
           <span className="text-xs font-semibold text-cyan-400">
-            {room ? `Room ${room.code}` : 'Lobby Browser'}
+            {room ? `Room ${room.code}` : 'Online & Hotspot Lobby'}
           </span>
         </div>
 
-        {showServerInput && (
-          <div className="mb-4 rounded-lg border border-slate-800 bg-slate-900 p-3 space-y-2">
-            <label className="block text-[11px] font-medium text-slate-400">
-              Multiplayer Server URL
-            </label>
+        {showHotspotPanel && (
+          <div className="mb-4 rounded-lg border border-slate-800 bg-slate-900 p-3 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-300">
+              <Server className="h-3.5 w-3.5" />
+              <span>Hotspot / Wi-Fi LAN / Cloud Address</span>
+            </div>
+
+            {lanAddrs.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[11px] text-slate-400">
+                  This Device Hotspot / LAN IPs (share with friends on same Wi-Fi/Hotspot):
+                </div>
+                {lanAddrs.map((addr) => (
+                  <div
+                    key={addr.ip}
+                    className="flex items-center justify-between rounded bg-slate-950 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span className="font-mono text-emerald-300 truncate pr-2">
+                      {addr.url} {addr.isHotspot ? '· Hotspot' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeServerUrl(addr.url);
+                        onConnect(addr.url);
+                      }}
+                      className="rounded bg-emerald-500/20 px-2 py-0.5 font-semibold text-emerald-200 hover:bg-emerald-500/30 shrink-0"
+                    >
+                      Use
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {HOTSPOT_PRESETS.map((preset) => (
+                <button
+                  key={preset.url}
+                  type="button"
+                  onClick={() => {
+                    onChangeServerUrl(preset.url);
+                    onConnect(preset.url);
+                  }}
+                  className={`rounded-md border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                    serverUrl === preset.url
+                      ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                      : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex gap-1.5">
               <input
                 type="text"
                 value={serverUrl}
                 onChange={(e) => onChangeServerUrl(e.target.value)}
-                placeholder="https://..."
+                placeholder="http://192.168.43.1:3000"
                 className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
               />
               <button
                 type="button"
-                onClick={onConnect}
+                onClick={() => onConnect()}
                 className="rounded-md bg-cyan-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
               >
                 Connect
@@ -174,10 +264,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 <Shirt className="h-4 w-4 text-cyan-300" />
                 <div>
                   <div className="text-xs font-semibold text-slate-100">
-                    Wardrobe · Clothes & Hats
+                    Wardrobe · Clothes, Hats & Pets
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    {equippedHat} · {equippedOutfit}
+                    {equippedHat} · {equippedOutfit} · {equippedPet}
                   </div>
                 </div>
               </div>
@@ -194,7 +284,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-500 px-4 py-3 font-display text-sm font-bold text-slate-950 transition-colors hover:bg-cyan-400 disabled:opacity-60"
               >
                 <Plus className="h-4 w-4" />
-                <span>Create Online Room</span>
+                <span>Create Online / Hotspot Room</span>
               </button>
 
               <form
@@ -236,7 +326,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={handleCopyCode}
+                  onClick={() => handleCopyText(room.code)}
                   className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-400"
                 >
                   {copied ? (
@@ -264,7 +354,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                     {room.players.length}/9
                   </span>
                 </div>
-                <div className="max-h-36 space-y-1.5 overflow-y-auto thin-scroll">
+                <div className="max-h-32 space-y-1.5 overflow-y-auto thin-scroll">
                   {room.players.map((p) => {
                     const suit =
                       SUIT_COLORS.find((c) => c.id === p.colorId) ?? SUIT_COLORS[0];
@@ -294,7 +384,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 </div>
               </div>
 
-              {/* Host Controls */}
+              {/* Host Controls: Impostor count & Special Roles */}
               {isHost ? (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -307,7 +397,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                             key={n}
                             type="button"
                             disabled={disabled}
-                            onClick={() => onUpdateImpostors(n)}
+                            onClick={() => onUpdateSettings(n, room.enabledRoles)}
                             className={`rounded-md border px-3 py-1 font-mono text-xs font-semibold ${
                               disabled
                                 ? 'border-slate-800 text-slate-600 cursor-not-allowed'
@@ -317,6 +407,37 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                             }`}
                           >
                             {n}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="text-xs text-slate-400 mb-1.5">Special Roles</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { key: 'sheriff', label: 'Sheriff' },
+                          { key: 'medic', label: 'Medic' },
+                          { key: 'engineer', label: 'Engineer' },
+                          { key: 'shapeshifter', label: 'Shapeshifter' },
+                        ] as const
+                      ).map((r) => {
+                        const on = room.enabledRoles[r.key];
+                        return (
+                          <button
+                            key={r.key}
+                            type="button"
+                            onClick={() => toggleRole(r.key)}
+                            className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs font-semibold ${
+                              on
+                                ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100'
+                                : 'border-slate-800 bg-slate-900 text-slate-500'
+                            }`}
+                          >
+                            <span>{r.label}</span>
+                            <span>{on ? 'ON' : 'OFF'}</span>
                           </button>
                         );
                       })}

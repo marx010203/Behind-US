@@ -4,18 +4,29 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Eye,
   Flame,
   LightbulbOff,
+  Map as MapIcon,
   Megaphone,
   RotateCcw,
+  Shield,
   Skull,
+  Sparkles,
   Volume2,
   VolumeX,
   Wrench,
   Zap,
 } from 'lucide-react';
-import { HudSnapshot, SabotageType, VentNode } from '../game/types';
+import {
+  HudSnapshot,
+  ROLE_META,
+  SabotageType,
+  VentNode,
+  isCrewRole,
+  isImpostorRole,
+} from '../game/types';
 import { MiniMap } from './MiniMap';
 
 interface GameHUDProps {
@@ -24,9 +35,11 @@ interface GameHUDProps {
   connectedVents: VentNode[];
   onToggleMute: () => void;
   onResetCamera: () => void;
+  onOpenMap: () => void;
   onUse: () => void;
   onReport: () => void;
   onKill: () => void;
+  onAbility: () => void;
   onVentToggle: () => void;
   onVentHop: (ventId: string) => void;
   onEmergencyMeeting: () => void;
@@ -40,9 +53,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   connectedVents,
   onToggleMute,
   onResetCamera,
+  onOpenMap,
   onUse,
   onReport,
   onKill,
+  onAbility,
   onVentToggle,
   onVentHop,
   onEmergencyMeeting,
@@ -59,7 +74,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const taskPct =
     hud.tasksTotal > 0 ? Math.round((hud.tasksCompleted / hud.tasksTotal) * 100) : 0;
-  const isImpostor = hud.playerRole === 'impostor';
+  const isImp = isImpostorRole(hud.playerRole);
+  const isCrew = isCrewRole(hud.playerRole);
+  const isSheriff = hud.playerRole === 'sheriff';
+  const isMedic = hud.playerRole === 'medic';
+  const isShapeshifter = hud.playerRole === 'shapeshifter';
+  const canVentRole = isImp || hud.playerRole === 'engineer';
+  const roleMeta = ROLE_META[hud.playerRole];
 
   const handlePadPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     dragIdRef.current = e.pointerId;
@@ -101,47 +122,66 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     !hud.playerInVent &&
     (Boolean(hud.prompts.nearSabotageFix) ||
       hud.prompts.nearWardrobe ||
-      (Boolean(hud.prompts.nearestTask) && !isImpostor) ||
+      (Boolean(hud.prompts.nearestTask) && isCrew) ||
       (hud.prompts.nearEmergencyButton && hud.emergencyCooldown <= 0 && !hud.sabotage.type));
 
   const useLabel = hud.prompts.nearSabotageFix
     ? `Fix ${hud.prompts.nearSabotageFix === 'lights' ? 'Lights' : 'Reactor'}`
     : hud.prompts.nearWardrobe
       ? 'Wardrobe'
-      : hud.prompts.nearestTask && !isImpostor
+      : hud.prompts.nearestTask && isCrew
         ? hud.prompts.nearestTask.title
         : hud.prompts.nearEmergencyButton
           ? 'Meeting'
           : 'Use';
 
   const canReport = hud.playerAlive && !hud.playerInVent && Boolean(hud.prompts.nearestBody);
-  const canKill =
-    isImpostor &&
+  const canKillOrShoot =
+    (isImp || isSheriff) &&
     hud.playerAlive &&
     !hud.playerInVent &&
     hud.killCooldown <= 0 &&
     Boolean(hud.prompts.nearestVictim);
   const canVent =
-    isImpostor && hud.playerAlive && (hud.playerInVent || Boolean(hud.prompts.nearestVent));
+    canVentRole && hud.playerAlive && (hud.playerInVent || Boolean(hud.prompts.nearestVent));
+  const canAbility =
+    (isMedic || isShapeshifter) &&
+    hud.playerAlive &&
+    !hud.playerInVent &&
+    hud.abilityCooldown <= 0 &&
+    Boolean(hud.prompts.nearestSpecialTarget);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 md:p-5">
-      {/* Top Row: Left Task Bar + Center Sabotage Alert + Right MiniMap */}
+      {/* Top Row: Left Task Bar + Center Alerts + Right MiniMap */}
       <div className="flex items-start justify-between gap-4">
         {/* Top-Left: Role, Location & Task Checklist */}
         <div className="pointer-events-auto w-64 md:w-72 space-y-2">
           <div className="rounded-xl border border-slate-800 bg-[#090e1a]/92 p-3 shadow-lg">
             <div className="flex items-center justify-between text-xs">
               <span
-                className={`font-display font-bold tracking-wide ${
-                  isImpostor ? 'text-rose-400' : 'text-cyan-300'
-                }`}
+                className="font-display font-bold tracking-wide"
+                style={{ color: roleMeta.accent }}
               >
-                {isImpostor ? 'Impostor' : 'Crewmate'}
+                {roleMeta.name}
                 {!hud.playerAlive ? ' (Ghost)' : ''}
               </span>
-              <span className="text-slate-400">{hud.playerRoomName}</span>
+              <span className="font-semibold text-slate-300">{hud.playerRoomName}</span>
             </div>
+
+            {hud.playerShielded && (
+              <div className="mt-1.5 flex items-center gap-1.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 px-2 py-1 text-[11px] font-semibold text-emerald-300">
+                <Shield className="h-3 w-3" />
+                <span>Protected by Medic Shield</span>
+              </div>
+            )}
+
+            {hud.playerDisguisedName && (
+              <div className="mt-1.5 flex items-center justify-between rounded-md bg-fuchsia-500/15 border border-fuchsia-500/40 px-2 py-1 text-[11px] font-semibold text-fuchsia-200">
+                <span>Disguised: {hud.playerDisguisedName}</span>
+                <span className="font-mono-num">{Math.ceil(hud.playerDisguiseTimer)}s</span>
+              </div>
+            )}
 
             <div className="mt-2">
               <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
@@ -161,7 +201,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onClick={() => setTasksOpen((v) => !v)}
               className="mt-2 flex w-full items-center justify-between text-[11px] font-medium text-slate-400 hover:text-slate-200"
             >
-              <span>{isImpostor ? 'Cover Tasks (Fake)' : 'Your Assignments'}</span>
+              <span>{isImp ? 'Cover Tasks (Fake)' : 'Your Assignments'}</span>
               {tasksOpen ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
@@ -208,11 +248,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <MiniMap
             playerPos={hud.playerPos}
             playerTasks={hud.playerTasks}
-            isImpostor={isImpostor}
+            playerRole={hud.playerRole}
             sabotageType={hud.sabotage.type}
+            onExpandMap={onOpenMap}
           />
           <div className="text-[11px] text-slate-400 bg-[#090e1a]/90 border border-slate-800 rounded-lg px-2.5 py-1">
-            Alive: <span className="font-mono-num text-slate-200">{hud.actorsSummary.filter((a) => a.alive).length}/{hud.actorsSummary.length}</span>
+            Alive:{' '}
+            <span className="font-mono-num text-slate-200">
+              {hud.actorsSummary.filter((a) => a.alive).length}/{hud.actorsSummary.length}
+            </span>
             <span className="mx-1.5">·</span>
             <span>Drag view to orbit</span>
           </div>
@@ -269,7 +313,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Bottom-Center Collapsible Action Dock */}
       <div className="flex flex-col items-center">
         {/* Sabotage Submenu */}
-        {sabotageMenuOpen && isImpostor && !dockCollapsed && (
+        {sabotageMenuOpen && isImp && !dockCollapsed && (
           <div className="pointer-events-auto mb-2 flex items-center gap-2 rounded-xl border border-rose-500/40 bg-[#0b111e]/95 p-2 shadow-xl">
             <button
               type="button"
@@ -365,15 +409,84 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </button>
             )}
 
-            {/* Impostor-Only Actions */}
-            {isImpostor && hud.playerAlive && (
+            {/* Sheriff Shoot [F] */}
+            {isSheriff && hud.playerAlive && (
+              <button
+                type="button"
+                disabled={!canKillOrShoot}
+                onClick={onKill}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                  canKillOrShoot
+                    ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                    : 'bg-slate-800/80 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+                <span className="font-mono-num">
+                  {hud.killCooldown > 0
+                    ? `Shoot (${Math.ceil(hud.killCooldown)}s)`
+                    : 'Shoot [F]'}
+                </span>
+              </button>
+            )}
+
+            {/* Medic Shield / Shapeshifter Disguise [Q] */}
+            {(isMedic || isShapeshifter) && hud.playerAlive && (
+              <button
+                type="button"
+                disabled={!canAbility}
+                onClick={onAbility}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                  canAbility
+                    ? isMedic
+                      ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                      : 'bg-fuchsia-600 text-white hover:bg-fuchsia-500'
+                    : 'bg-slate-800/80 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                {isMedic ? (
+                  <Shield className="h-3.5 w-3.5" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                <span className="font-mono-num">
+                  {hud.abilityCooldown > 0
+                    ? `${isMedic ? 'Shield' : 'Shift'} (${Math.ceil(hud.abilityCooldown)}s)`
+                    : isMedic
+                      ? 'Shield Ally [Q]'
+                      : hud.prompts.nearestSpecialTarget
+                        ? `Morph: ${hud.prompts.nearestSpecialTarget.name} [Q]`
+                        : 'Disguise [Q]'}
+                </span>
+              </button>
+            )}
+
+            {/* Engineer Vent Access */}
+            {hud.playerRole === 'engineer' && hud.playerAlive && (
+              <button
+                type="button"
+                disabled={!canVent}
+                onClick={onVentToggle}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                  canVent
+                    ? 'bg-sky-600 text-white hover:bg-sky-500'
+                    : 'bg-slate-800/80 text-slate-500 cursor-not-allowed'
+                }`}
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span>{hud.playerInVent ? 'Exit Vent [V]' : 'Vent [V]'}</span>
+              </button>
+            )}
+
+            {/* Impostor / Shapeshifter Actions */}
+            {isImp && hud.playerAlive && (
               <>
                 <button
                   type="button"
-                  disabled={!canKill}
+                  disabled={!canKillOrShoot}
                   onClick={onKill}
                   className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                    canKill
+                    canKillOrShoot
                       ? 'bg-rose-600 text-white hover:bg-rose-500'
                       : 'bg-slate-800/80 text-slate-400 cursor-not-allowed'
                   }`}
@@ -423,7 +536,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
             <div className="h-5 w-px bg-slate-800 mx-0.5 hidden sm:block" />
 
-            {/* Utility Controls */}
+            {/* Map Button */}
+            <button
+              type="button"
+              onClick={onOpenMap}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400 whitespace-nowrap"
+            >
+              <MapIcon className="h-3.5 w-3.5 text-cyan-400" />
+              <span>Map [Tab]</span>
+            </button>
+
+            {/* Touch Pad Toggle */}
             <button
               type="button"
               onClick={() => setShowPad((s) => !s)}

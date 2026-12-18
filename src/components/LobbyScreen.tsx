@@ -1,15 +1,20 @@
 import React from 'react';
-import { HATS, LobbyConfig, OUTFITS, SUIT_COLORS } from '../game/types';
 import {
   ArrowLeft,
-  Shield,
-  Skull,
-  Shuffle,
-  Play,
-  FolderSync,
   Download,
+  FolderSync,
+  Play,
   Shirt,
 } from 'lucide-react';
+import {
+  EnabledRolesConfig,
+  HATS,
+  LobbyConfig,
+  OUTFITS,
+  PETS,
+  Role,
+  SUIT_COLORS,
+} from '../game/types';
 import { DeltaDiff, formatBytes } from './UpdateModal';
 
 interface LobbyScreenProps {
@@ -34,10 +39,21 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const equippedHat = HATS.find((h) => h.id === config.playerHatId)?.name ?? 'No Hat';
   const equippedOutfit =
     OUTFITS.find((o) => o.id === config.playerOutfitId)?.name ?? 'EVA Standard';
+  const equippedPet = PETS.find((p) => p.id === config.playerPetId)?.name ?? 'No Pet';
   const hasUpdate = Boolean(availableUpdate?.hasUpdate);
   const changedCount = availableUpdate
     ? availableUpdate.added.length + availableUpdate.modified.length
     : 0;
+
+  const toggleRole = (key: keyof EnabledRolesConfig) => {
+    onChange({
+      ...config,
+      enabledRoles: {
+        ...config.enabledRoles,
+        [key]: !config.enabledRoles[key],
+      },
+    });
+  };
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-5 md:p-8">
@@ -75,7 +91,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </div>
 
       {/* Left-docked Setup Panel leaving center/right 3D preview clear */}
-      <div className="pointer-events-auto w-full max-w-md rounded-xl border border-slate-800 bg-[#0b111e]/95 p-5 shadow-2xl">
+      <div className="pointer-events-auto w-full max-w-md rounded-xl border border-slate-800 bg-[#0b111e]/95 p-5 shadow-2xl max-h-[82vh] overflow-y-auto thin-scroll">
         <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2.5">
           <button
             type="button"
@@ -90,10 +106,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </span>
         </div>
 
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           {/* Player Callsign */}
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">
+            <label className="block text-xs font-medium text-slate-400 mb-1">
               Callsign
             </label>
             <input
@@ -123,7 +139,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     type="button"
                     onClick={() => onChange({ ...config, playerColorId: suit.id })}
                     aria-label={suit.name}
-                    className={`h-9 rounded-lg border transition-transform flex items-center justify-center ${
+                    className={`h-8 rounded-lg border transition-transform flex items-center justify-center ${
                       selected
                         ? 'border-white scale-105 ring-2 ring-cyan-400/60'
                         : 'border-slate-700 hover:border-slate-500'
@@ -131,7 +147,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     style={{ backgroundColor: suit.hex }}
                   >
                     {selected && (
-                      <span className="h-2.5 w-2.5 rounded-sm bg-white/90" />
+                      <span className="h-2 w-2 rounded-sm bg-white/90" />
                     )}
                   </button>
                 );
@@ -139,26 +155,26 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
           </div>
 
-          {/* Wardrobe (Clothes & Hats) */}
+          {/* Wardrobe (Clothes, Hats & Pets) */}
           <button
             type="button"
             onClick={onOpenWardrobe}
             className="flex w-full items-center justify-between rounded-lg border border-cyan-500/40 bg-slate-900/90 px-3.5 py-2.5 text-left transition-colors hover:border-cyan-400 hover:bg-slate-800/90"
           >
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-cyan-500/15 text-cyan-300">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-cyan-500/15 text-cyan-300">
                 <Shirt className="h-4 w-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-100">
-                  Wardrobe · Clothes & Hats
+                  Wardrobe · Clothes, Hats & Pets
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  {equippedHat} · {equippedOutfit}
+                <div className="truncate text-[11px] text-slate-400">
+                  {equippedHat} · {equippedOutfit} · {equippedPet}
                 </div>
               </div>
             </div>
-            <span className="rounded-md bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-200">
+            <span className="rounded-md bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 shrink-0">
               Change
             </span>
           </button>
@@ -166,33 +182,70 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           {/* Role Selection */}
           <div>
             <span className="block text-xs font-medium text-slate-400 mb-1.5">
-              Role Assignment
+              Your Preferred Role
             </span>
-            <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-900 p-1 border border-slate-800">
+            <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-900 p-1 border border-slate-800">
               {(
                 [
-                  { id: 'random', label: 'Random', icon: Shuffle },
-                  { id: 'crewmate', label: 'Crewmate', icon: Shield },
-                  { id: 'impostor', label: 'Impostor', icon: Skull },
-                ] as const
+                  { id: 'random', label: 'Random' },
+                  { id: 'crewmate', label: 'Crew' },
+                  { id: 'sheriff', label: 'Sheriff' },
+                  { id: 'medic', label: 'Medic' },
+                  { id: 'engineer', label: 'Engineer' },
+                  { id: 'impostor', label: 'Impostor' },
+                  { id: 'shapeshifter', label: 'Shifter' },
+                ] as { id: 'random' | Role; label: string }[]
               ).map((opt) => {
-                const Icon = opt.icon;
                 const active = config.preferredRole === opt.id;
+                const impSide = opt.id === 'impostor' || opt.id === 'shapeshifter';
                 return (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => onChange({ ...config, preferredRole: opt.id })}
-                    className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`rounded-md py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                       active
-                        ? opt.id === 'impostor'
+                        ? impSide
                           ? 'bg-rose-600 text-white'
                           : 'bg-cyan-600 text-white'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{opt.label}</span>
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Enable / Disable Special Roles for Bots & Random Pool */}
+          <div>
+            <span className="block text-xs font-medium text-slate-400 mb-1.5">
+              Special Roles in Match
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { key: 'sheriff', label: 'Sheriff' },
+                  { key: 'medic', label: 'Medic' },
+                  { key: 'engineer', label: 'Engineer' },
+                  { key: 'shapeshifter', label: 'Shapeshifter' },
+                ] as const
+              ).map((r) => {
+                const on = config.enabledRoles[r.key];
+                return (
+                  <button
+                    key={r.key}
+                    type="button"
+                    onClick={() => toggleRole(r.key)}
+                    className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs font-semibold ${
+                      on
+                        ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100'
+                        : 'border-slate-800 bg-slate-900 text-slate-500'
+                    }`}
+                  >
+                    <span>{r.label}</span>
+                    <span>{on ? 'ON' : 'OFF'}</span>
                   </button>
                 );
               })}
@@ -274,16 +327,18 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </button>
         </div>
 
-        <div className="mt-4 border-t border-slate-800/80 pt-3 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
-          <span>Move: WASD / Arrows</span>
+        <div className="mt-3.5 border-t border-slate-800/80 pt-2.5 flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] text-slate-400">
+          <span>WASD Move</span>
           <span>·</span>
-          <span>Orbit Camera: Drag Mouse</span>
+          <span>Tab Map</span>
           <span>·</span>
-          <span>Interact: E</span>
+          <span>E Use</span>
           <span>·</span>
-          <span>Report: R</span>
+          <span>Q Ability</span>
           <span>·</span>
-          <span>Kill / Vent: F / V</span>
+          <span>F Shoot/Kill</span>
+          <span>·</span>
+          <span>V Vent</span>
         </div>
       </div>
     </div>

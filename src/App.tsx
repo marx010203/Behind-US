@@ -3,12 +3,14 @@ import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { GameHUD } from './components/GameHUD';
 import { GameOverModal } from './components/GameOverModal';
+import { KillOverlay } from './components/KillOverlay';
 import { LobbyScreen } from './components/LobbyScreen';
 import { MainMenuScreen } from './components/MainMenuScreen';
 import { MeetingModal } from './components/MeetingModal';
 import { MultiplayerScreen } from './components/MultiplayerScreen';
 import { OptionsModal } from './components/OptionsModal';
 import { QuitModal } from './components/QuitModal';
+import { StationMapModal } from './components/StationMapModal';
 import { TaskModal } from './components/TaskModal';
 import { DeltaDiff, UpdateModal } from './components/UpdateModal';
 import { WardrobeModal } from './components/WardrobeModal';
@@ -22,18 +24,30 @@ import {
   saveServerUrl,
 } from './game/multiplayerClient';
 import {
+  ExpRewardSummary,
+  awardMatchExp,
+  loadPlayerProfile,
+} from './game/profile';
+import {
   GameOptions,
   HATS,
   HatId,
   HudSnapshot,
+  KillCinematicEvent,
   LobbyConfig,
   MeetingState,
   MpRoomState,
   OUTFITS,
   OutfitId,
+  PETS,
+  PetId,
+  PlayerProfile,
+  ROLE_META,
   Role,
   SUIT_COLORS,
   TaskStation,
+  isCrewRole,
+  isImpostorRole,
 } from './game/types';
 
 type MenuView = 'main' | 'singleplayer' | 'multiplayer';
@@ -45,6 +59,7 @@ function loadSavedAppearance(): {
   colorId: string;
   hatId: HatId;
   outfitId: OutfitId;
+  petId: PetId;
 } {
   try {
     const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
@@ -53,6 +68,7 @@ function loadSavedAppearance(): {
         colorId: string;
         hatId: HatId;
         outfitId: OutfitId;
+        petId: PetId;
       }>;
       const colorId = SUIT_COLORS.some((c) => c.id === parsed.colorId)
         ? (parsed.colorId as string)
@@ -63,19 +79,27 @@ function loadSavedAppearance(): {
       const outfitId = OUTFITS.some((o) => o.id === parsed.outfitId)
         ? (parsed.outfitId as OutfitId)
         : 'standard';
-      return { colorId, hatId, outfitId };
+      const petId = PETS.some((p) => p.id === parsed.petId)
+        ? (parsed.petId as PetId)
+        : 'none';
+      return { colorId, hatId, outfitId, petId };
     }
   } catch {
     // ignore storage errors
   }
-  return { colorId: 'crimson', hatId: 'none', outfitId: 'standard' };
+  return { colorId: 'crimson', hatId: 'none', outfitId: 'standard', petId: 'none' };
 }
 
-function saveAppearance(colorId: string, hatId: HatId, outfitId: OutfitId) {
+function saveAppearance(
+  colorId: string,
+  hatId: HatId,
+  outfitId: OutfitId,
+  petId: PetId
+) {
   try {
     localStorage.setItem(
       APPEARANCE_STORAGE_KEY,
-      JSON.stringify({ colorId, hatId, outfitId })
+      JSON.stringify({ colorId, hatId, outfitId, petId })
     );
   } catch {
     // ignore storage errors
@@ -111,8 +135,10 @@ function loadSavedOptions(): GameOptions {
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<ThirdPersonEngine | null>(null);
+  const expAwardedRef = useRef(false);
 
   const [menuView, setMenuView] = useState<MenuView>('main');
+  const [profile, setProfile] = useState<PlayerProfile>(() => loadPlayerProfile());
   const [lobbyConfig, setLobbyConfig] = useState<LobbyConfig>(() => {
     const saved = loadSavedAppearance();
     return {
@@ -120,9 +146,16 @@ export default function App() {
       playerColorId: saved.colorId,
       playerHatId: saved.hatId,
       playerOutfitId: saved.outfitId,
+      playerPetId: saved.petId,
       preferredRole: 'random',
       totalPlayers: 7,
       impostorCount: 1,
+      enabledRoles: {
+        sheriff: true,
+        engineer: true,
+        medic: true,
+        shapeshifter: true,
+      },
     };
   });
 
@@ -133,8 +166,14 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [activeTask, setActiveTask] = useState<TaskStation | null>(null);
   const [meeting, setMeeting] = useState<MeetingState | null>(null);
-  const [gameOver, setGameOver] = useState<{ winner: Role; reason: string } | null>(null);
+  const [gameOver, setGameOver] = useState<{
+    winner: 'crewmate' | 'impostor';
+    reason: string;
+  } | null>(null);
+  const [lastExpReward, setLastExpReward] = useState<ExpRewardSummary | null>(null);
   const [roleBanner, setRoleBanner] = useState<Role | null>(null);
+  const [killEvent, setKillEvent] = useState<KillCinematicEvent | null>(null);
+  const [mapOpen, setMapOpen] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
@@ -147,6 +186,28 @@ export default function App() {
   const [mpPlayerId, setMpPlayerId] = useState<string | null>(null);
   const [mpError, setMpError] = useState<string | null>(null);
 
+  const finalizeMatchExp = useCallback(
+    (winner: 'crewmate' | 'impostor') => {
+      if (expAwardedRef.current) return;
+      expAwardedRef.current = true;
+      const engine = engineRef.current;
+      const p = engine?.getPlayer();
+      const playerRole = p?.role ?? 'crewmate';
+      const won =
+        (winner === 'crewmate' && isCrewRole(playerRole)) ||
+        (winner === 'impostor' && isImpostorRole(playerRole));
+      const stats = engine?.getMatchStats() ?? { tasksDone: 0, killsDone: 0 };
+      const { nextProfile, summary } = awardMatchExp({
+        won,
+        tasksDone: stats.tasksDone,
+        killsDone: stats.killsDone,
+      });
+      setProfile(nextProfile);
+      setLastExpReward(summary);
+    },
+    []
+  );
+
   useEffect(() => {
     soundEngine.muted = options.muted;
     soundEngine.volume = options.volume;
@@ -157,6 +218,23 @@ export default function App() {
       // ignore
     }
   }, [options]);
+
+  // Tab / Escape shortcut for Tactical Station Map
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Tab' && engineRef.current?.phase === 'playing') {
+        e.preventDefault();
+        soundEngine.playClick();
+        setMapOpen((open) => !open);
+      } else if (e.code === 'Escape' && mapOpen) {
+        setMapOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mapOpen]);
 
   useEffect(() => {
     const updater = window.orbitUpdater;
@@ -190,13 +268,18 @@ export default function App() {
       onHudUpdate: (snapshot) => {
         setHud(snapshot);
       },
+      onKillCinematic: (evt) => {
+        setKillEvent(evt);
+      },
       onOpenTask: (taskId) => {
         const station = TASK_STATIONS.find((t) => t.id === taskId) ?? null;
         setWardrobeOpen(false);
+        setMapOpen(false);
         setActiveTask(station);
       },
       onOpenWardrobe: () => {
         setActiveTask(null);
+        setMapOpen(false);
         setWardrobeOpen(true);
       },
       onTriggerMeeting: (reason, caller, body) => {
@@ -216,19 +299,23 @@ export default function App() {
         initialMeeting.chat = generateAiMeetingChat(engine.actors, initialMeeting);
         setActiveTask(null);
         setWardrobeOpen(false);
+        setMapOpen(false);
         setMeeting(initialMeeting);
       },
       onGameOver: (winner, reason) => {
         setActiveTask(null);
         setWardrobeOpen(false);
+        setMapOpen(false);
         setMeeting(null);
         setGameOver({ winner, reason });
+        finalizeMatchExp(winner);
       },
       onMpMove: (x, z, rotationY, walkPhase) => {
         mpClient.sendMove(x, z, rotationY, walkPhase);
       },
       onMpCompleteTask: (taskId) => mpClient.completeTask(taskId),
       onMpKill: (targetId) => mpClient.kill(targetId),
+      onMpAbility: (targetId) => mpClient.useAbility(targetId),
       onMpVent: (inVent, ventId, x, z) => mpClient.vent(inVent, ventId, x, z),
       onMpSabotage: (type) => mpClient.sabotage(type),
       onMpFixSabotage: () => mpClient.fixSabotage(),
@@ -240,7 +327,8 @@ export default function App() {
     engine.rebuildLobbyPreview(
       initialSaved.colorId,
       initialSaved.hatId,
-      initialSaved.outfitId
+      initialSaved.outfitId,
+      initialSaved.petId
     );
     engine.applyOptions(loadSavedOptions());
 
@@ -263,7 +351,7 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [finalizeMatchExp]);
 
   // Wire Multiplayer WebSocket Events
   useEffect(() => {
@@ -281,17 +369,20 @@ export default function App() {
         const engine = engineRef.current;
         const pid = mpClient.playerId;
         if (!engine || !pid) return;
+        expAwardedRef.current = false;
+        setLastExpReward(null);
         soundEngine.playClick();
         setMpError(null);
         setGameOver(null);
         setMeeting(null);
         setActiveTask(null);
+        setMapOpen(false);
         setWardrobeOpen(false);
         engine.startMultiplayerGame(world, pid);
         const me = world.actors.find((a) => a.id === pid);
         if (me) {
           setRoleBanner(me.role);
-          window.setTimeout(() => setRoleBanner(null), 3200);
+          window.setTimeout(() => setRoleBanner(null), 3600);
         }
       },
       onWorldUpdate: (world) => {
@@ -302,6 +393,7 @@ export default function App() {
         if (world.phase === 'meeting' && world.meeting) {
           setActiveTask(null);
           setWardrobeOpen(false);
+          setMapOpen(false);
           setMeeting(world.meeting);
         } else {
           setMeeting(null);
@@ -310,8 +402,10 @@ export default function App() {
         if (world.phase === 'gameover' && world.winner) {
           setActiveTask(null);
           setWardrobeOpen(false);
+          setMapOpen(false);
           setMeeting(null);
           setGameOver({ winner: world.winner, reason: world.winReason });
+          finalizeMatchExp(world.winner);
         }
       },
       onReturnedLobby: (room) => {
@@ -319,6 +413,7 @@ export default function App() {
         setGameOver(null);
         setMeeting(null);
         setActiveTask(null);
+        setMapOpen(false);
         setWardrobeOpen(false);
         engineRef.current?.returnToLobby();
       },
@@ -326,6 +421,11 @@ export default function App() {
         if (payload.victimId === mpClient.playerId) {
           soundEngine.playKill();
         }
+        engineRef.current?.triggerExternalKillEffect(
+          payload.killerId,
+          payload.victimId,
+          Boolean(payload.shieldBlocked)
+        );
       },
       onSabotageStarted: () => {
         soundEngine.playSabotagePulse();
@@ -337,6 +437,7 @@ export default function App() {
           setGameOver(null);
           setMeeting(null);
           setActiveTask(null);
+          setMapOpen(false);
           engineRef.current.returnToLobby();
         }
       },
@@ -344,20 +445,24 @@ export default function App() {
         setMpError(msg);
       },
     });
-  }, []);
+  }, [finalizeMatchExp]);
 
-  const ensureMpConnected = useCallback(async () => {
-    setMpError(null);
-    if (mpClient.status === 'connected') return true;
-    try {
-      saveServerUrl(mpServerUrl);
-      await mpClient.connect(mpServerUrl);
-      return true;
-    } catch (err) {
-      setMpError(err instanceof Error ? err.message : 'Unable to connect to server.');
-      return false;
-    }
-  }, [mpServerUrl]);
+  const ensureMpConnected = useCallback(
+    async (overrideUrl?: string) => {
+      setMpError(null);
+      const targetUrl = overrideUrl || mpServerUrl;
+      if (!overrideUrl && mpClient.status === 'connected') return true;
+      try {
+        saveServerUrl(targetUrl);
+        await mpClient.connect(targetUrl);
+        return true;
+      } catch (err) {
+        setMpError(err instanceof Error ? err.message : 'Unable to connect to server.');
+        return false;
+      }
+    },
+    [mpServerUrl]
+  );
 
   const handleOpenMultiplayer = useCallback(async () => {
     soundEngine.playClick();
@@ -373,7 +478,8 @@ export default function App() {
       lobbyConfig.playerName,
       lobbyConfig.playerColorId,
       lobbyConfig.playerHatId,
-      lobbyConfig.playerOutfitId
+      lobbyConfig.playerOutfitId,
+      lobbyConfig.playerPetId
     );
   }, [ensureMpConnected, lobbyConfig]);
 
@@ -387,7 +493,8 @@ export default function App() {
         lobbyConfig.playerName,
         lobbyConfig.playerColorId,
         lobbyConfig.playerHatId,
-        lobbyConfig.playerOutfitId
+        lobbyConfig.playerOutfitId,
+        lobbyConfig.playerPetId
       );
     },
     [ensureMpConnected, lobbyConfig]
@@ -395,29 +502,36 @@ export default function App() {
 
   const handleLobbyConfigChange = useCallback((next: LobbyConfig) => {
     setLobbyConfig(next);
-    saveAppearance(next.playerColorId, next.playerHatId, next.playerOutfitId);
+    saveAppearance(
+      next.playerColorId,
+      next.playerHatId,
+      next.playerOutfitId,
+      next.playerPetId
+    );
     engineRef.current?.rebuildLobbyPreview(
       next.playerColorId,
       next.playerHatId,
-      next.playerOutfitId
+      next.playerOutfitId,
+      next.playerPetId
     );
   }, []);
 
   const handleAppearanceChange = useCallback(
-    (colorId: string, hatId: HatId, outfitId: OutfitId) => {
-      saveAppearance(colorId, hatId, outfitId);
+    (colorId: string, hatId: HatId, outfitId: OutfitId, petId: PetId) => {
+      saveAppearance(colorId, hatId, outfitId, petId);
       setLobbyConfig((prev) => {
         if (mpClient.status === 'connected' && mpRoom) {
-          mpClient.updateAppearance(prev.playerName, colorId, hatId, outfitId);
+          mpClient.updateAppearance(prev.playerName, colorId, hatId, outfitId, petId);
         }
         return {
           ...prev,
           playerColorId: colorId,
           playerHatId: hatId,
           playerOutfitId: outfitId,
+          playerPetId: petId,
         };
       });
-      engineRef.current?.updatePlayerAppearance(colorId, hatId, outfitId);
+      engineRef.current?.updatePlayerAppearance(colorId, hatId, outfitId, petId);
     },
     [mpRoom]
   );
@@ -430,7 +544,8 @@ export default function App() {
           name,
           lobbyConfig.playerColorId,
           lobbyConfig.playerHatId,
-          lobbyConfig.playerOutfitId
+          lobbyConfig.playerOutfitId,
+          lobbyConfig.playerPetId
         );
       }
     },
@@ -447,16 +562,19 @@ export default function App() {
   const handleStartGame = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
+    expAwardedRef.current = false;
+    setLastExpReward(null);
     soundEngine.playClick();
     setGameOver(null);
     setMeeting(null);
     setActiveTask(null);
+    setMapOpen(false);
     setWardrobeOpen(false);
     engine.startGame(lobbyConfig);
     const p = engine.getPlayer();
     if (p) {
       setRoleBanner(p.role);
-      window.setTimeout(() => setRoleBanner(null), 3200);
+      window.setTimeout(() => setRoleBanner(null), 3600);
     }
   }, [lobbyConfig]);
 
@@ -464,6 +582,7 @@ export default function App() {
     setGameOver(null);
     setMeeting(null);
     setActiveTask(null);
+    setMapOpen(false);
     setWardrobeOpen(false);
     if (engineRef.current?.mode === 'multiplayer') {
       if (mpRoom && mpPlayerId && mpRoom.hostId === mpPlayerId) {
@@ -512,6 +631,10 @@ export default function App() {
     phase === 'lobby'
       ? lobbyConfig.playerOutfitId
       : activePlayerSummary?.outfitId ?? lobbyConfig.playerOutfitId;
+  const currentWardrobePetId =
+    phase === 'lobby'
+      ? lobbyConfig.playerPetId
+      : activePlayerSummary?.petId ?? lobbyConfig.playerPetId;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#04070e]">
@@ -534,6 +657,7 @@ export default function App() {
       {phase === 'lobby' && menuView === 'main' && (
         <MainMenuScreen
           playerName={lobbyConfig.playerName}
+          profile={profile}
           availableUpdate={availableUpdate}
           onSingleplayer={() => {
             soundEngine.playClick();
@@ -574,6 +698,7 @@ export default function App() {
           colorId={lobbyConfig.playerColorId}
           hatId={lobbyConfig.playerHatId}
           outfitId={lobbyConfig.playerOutfitId}
+          petId={lobbyConfig.playerPetId}
           status={mpStatus}
           serverUrl={mpServerUrl}
           room={mpRoom}
@@ -584,14 +709,16 @@ export default function App() {
             setMpServerUrl(url);
             saveServerUrl(url);
           }}
-          onConnect={ensureMpConnected}
+          onConnect={(overrideUrl) => ensureMpConnected(overrideUrl)}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onLeaveRoom={() => {
             soundEngine.playClick();
             mpClient.leaveRoom();
           }}
-          onUpdateImpostors={(count) => mpClient.updateSettings(count)}
+          onUpdateSettings={(count, enabledRoles) =>
+            mpClient.updateSettings(count, enabledRoles)
+          }
           onStartMatch={() => mpClient.startGame()}
           onOpenWardrobe={() => setWardrobeOpen(true)}
           onBack={() => {
@@ -606,6 +733,8 @@ export default function App() {
           colorId={currentWardrobeColorId}
           hatId={currentWardrobeHatId}
           outfitId={currentWardrobeOutfitId}
+          petId={currentWardrobePetId}
+          playerExp={profile.exp}
           onChangeAppearance={handleAppearanceChange}
           onClose={handleCloseWardrobe}
         />
@@ -636,9 +765,11 @@ export default function App() {
           connectedVents={connectedVents}
           onToggleMute={handleToggleMute}
           onResetCamera={() => engineRef.current?.resetCamera()}
+          onOpenMap={() => setMapOpen(true)}
           onUse={() => engineRef.current?.playerUseNearest()}
           onReport={() => engineRef.current?.playerReportNearestBody()}
           onKill={() => engineRef.current?.playerKillNearest()}
+          onAbility={() => engineRef.current?.playerUseAbility()}
           onVentToggle={() => engineRef.current?.playerToggleOrCycleVent()}
           onVentHop={(ventId) => engineRef.current?.playerHopToVent(ventId)}
           onEmergencyMeeting={() => engineRef.current?.playerCallEmergencyMeeting()}
@@ -647,23 +778,41 @@ export default function App() {
         />
       )}
 
+      {/* Full Station Blueprint Map */}
+      {mapOpen && hud && phase === 'playing' && (
+        <StationMapModal
+          playerRoomName={hud.playerRoomName}
+          playerPos={hud.playerPos}
+          playerRole={hud.playerRole}
+          playerTasks={hud.playerTasks}
+          sabotageType={hud.sabotage.type}
+          onClose={() => setMapOpen(false)}
+        />
+      )}
+
+      {/* Kill Slash / Shield Absorption Cinematic Overlay */}
+      {killEvent && phase !== 'gameover' && (
+        <KillOverlay event={killEvent} onDone={() => setKillEvent(null)} />
+      )}
+
       {/* Brief Non-Blocking Role Reveal Banner */}
       {roleBanner && phase === 'playing' && (
         <div className="pointer-events-none fixed inset-x-0 top-20 z-20 flex justify-center px-4">
           <div
             className={`rounded-xl border px-6 py-3 text-center shadow-2xl ${
-              roleBanner === 'impostor'
+              isImpostorRole(roleBanner)
                 ? 'border-rose-500/60 bg-rose-950/95 text-rose-100'
                 : 'border-cyan-500/60 bg-[#091324]/95 text-cyan-100'
             }`}
           >
-            <div className="font-display text-xl font-extrabold tracking-wide">
-              {roleBanner === 'impostor' ? 'You are the Impostor' : 'You are a Crewmate'}
+            <div
+              className="font-display text-xl font-extrabold tracking-wide"
+              style={{ color: ROLE_META[roleBanner].accent }}
+            >
+              You are the {ROLE_META[roleBanner].name}
             </div>
             <div className="text-xs text-slate-300 mt-0.5">
-              {roleBanner === 'impostor'
-                ? 'Eliminate crewmates quietly, use vents, and trigger sabotages.'
-                : 'Complete your station tasks and report suspicious activity.'}
+              {ROLE_META[roleBanner].summary}
             </div>
           </div>
         </div>
@@ -707,6 +856,8 @@ export default function App() {
           winner={gameOver.winner}
           winReason={gameOver.reason}
           hud={hud}
+          expReward={lastExpReward}
+          totalExp={profile.exp}
           canPlayAgain={!isMultiplayer || isMpHost}
           backLabel={isMultiplayer ? 'Room Lobby' : 'Lobby Setup'}
           onPlayAgain={() => {

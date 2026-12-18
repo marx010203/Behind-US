@@ -1,14 +1,39 @@
 import type {
+  EnabledRolesConfig,
   HatId,
   MpRoomState,
   MpWorldSnapshot,
   OutfitId,
+  PetId,
   SabotageType,
 } from './types';
 
 const MP_SERVER_STORAGE_KEY = 'orbit_breach_mp_server_v1';
-const DEFAULT_CLOUD_SERVER =
+export const DEFAULT_CLOUD_SERVER =
   'https://ais-pre-bmh5wn3vhweaml5lhgsjkx-1045597361118.asia-east1.run.app';
+
+export interface NetworkAddressInfo {
+  iface: string;
+  ip: string;
+  url: string;
+  isHotspot: boolean;
+}
+
+export async function fetchLocalNetworkInfo(): Promise<NetworkAddressInfo[]> {
+  try {
+    const base =
+      typeof window !== 'undefined' &&
+      (window.location.protocol === 'http:' || window.location.protocol === 'https:')
+        ? window.location.origin
+        : 'http://localhost:3000';
+    const res = await fetch(`${base}/api/network-info`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { addresses?: NetworkAddressInfo[] };
+    return Array.isArray(data.addresses) ? data.addresses : [];
+  } catch {
+    return [];
+  }
+}
 
 export function getDefaultServerUrl(): string {
   try {
@@ -53,6 +78,14 @@ export function toWebSocketUrl(httpOrWsUrl: string): string {
   if (cleaned.startsWith('http://')) {
     return `ws://${cleaned.slice('http://'.length)}/ws`;
   }
+  if (
+    cleaned.startsWith('192.168.') ||
+    cleaned.startsWith('172.') ||
+    cleaned.startsWith('10.') ||
+    cleaned.startsWith('localhost')
+  ) {
+    return `ws://${cleaned}/ws`;
+  }
   return `wss://${cleaned}/ws`;
 }
 
@@ -63,7 +96,7 @@ export interface MultiplayerEvents {
   onMatchStarted?: (world: MpWorldSnapshot) => void;
   onWorldUpdate?: (world: MpWorldSnapshot) => void;
   onReturnedLobby?: (room: MpRoomState) => void;
-  onKilled?: (payload: { victimId: string; killerId: string }) => void;
+  onKilled?: (payload: { victimId: string; killerId: string; shieldBlocked?: boolean }) => void;
   onSabotageStarted?: (payload: { type: SabotageType }) => void;
   onLeft?: () => void;
   onError?: (message: string) => void;
@@ -100,7 +133,7 @@ export class MultiplayerClient {
           ws.close();
           this.status = 'disconnected';
           this.events.onStatusChange?.('disconnected');
-          reject(new Error('Connection timed out. Check the server address.'));
+          reject(new Error('Connection timed out. Check the Hotspot / server address.'));
         }
       }, 8000);
 
@@ -142,7 +175,9 @@ export class MultiplayerClient {
             this.events.onReturnedLobby?.(msg.payload as MpRoomState);
             break;
           case 'mp:killed':
-            this.events.onKilled?.(msg.payload as { victimId: string; killerId: string });
+            this.events.onKilled?.(
+              msg.payload as { victimId: string; killerId: string; shieldBlocked?: boolean }
+            );
             break;
           case 'mp:sabotage_started':
             this.events.onSabotageStarted?.(msg.payload as { type: SabotageType });
@@ -199,8 +234,14 @@ export class MultiplayerClient {
     }
   }
 
-  public createRoom(name: string, colorId: string, hatId: HatId, outfitId: OutfitId) {
-    this.send('mp:create_room', { name, colorId, hatId, outfitId });
+  public createRoom(
+    name: string,
+    colorId: string,
+    hatId: HatId,
+    outfitId: OutfitId,
+    petId: PetId
+  ) {
+    this.send('mp:create_room', { name, colorId, hatId, outfitId, petId });
   }
 
   public joinRoom(
@@ -208,9 +249,10 @@ export class MultiplayerClient {
     name: string,
     colorId: string,
     hatId: HatId,
-    outfitId: OutfitId
+    outfitId: OutfitId,
+    petId: PetId
   ) {
-    this.send('mp:join_room', { code, name, colorId, hatId, outfitId });
+    this.send('mp:join_room', { code, name, colorId, hatId, outfitId, petId });
   }
 
   public leaveRoom() {
@@ -221,13 +263,14 @@ export class MultiplayerClient {
     name: string,
     colorId: string,
     hatId: HatId,
-    outfitId: OutfitId
+    outfitId: OutfitId,
+    petId: PetId
   ) {
-    this.send('mp:update_appearance', { name, colorId, hatId, outfitId });
+    this.send('mp:update_appearance', { name, colorId, hatId, outfitId, petId });
   }
 
-  public updateSettings(impostorCount: number) {
-    this.send('mp:update_settings', { impostorCount });
+  public updateSettings(impostorCount: number, enabledRoles?: EnabledRolesConfig) {
+    this.send('mp:update_settings', { impostorCount, enabledRoles });
   }
 
   public startGame() {
@@ -248,6 +291,10 @@ export class MultiplayerClient {
 
   public kill(targetId: string) {
     this.send('mp:kill', { targetId });
+  }
+
+  public useAbility(targetId: string) {
+    this.send('mp:ability', { targetId });
   }
 
   public vent(inVent: boolean, ventId: string | null, x: number, z: number) {

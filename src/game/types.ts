@@ -1,4 +1,78 @@
-export type Role = 'crewmate' | 'impostor';
+export type Role =
+  | 'crewmate'
+  | 'impostor'
+  | 'sheriff'
+  | 'engineer'
+  | 'medic'
+  | 'shapeshifter';
+
+export function isImpostorRole(role: Role): boolean {
+  return role === 'impostor' || role === 'shapeshifter';
+}
+
+export function isCrewRole(role: Role): boolean {
+  return !isImpostorRole(role);
+}
+
+export interface RoleMeta {
+  id: Role;
+  name: string;
+  faction: 'crewmate' | 'impostor';
+  accent: string;
+  summary: string;
+}
+
+export const ROLE_META: Record<Role, RoleMeta> = {
+  crewmate: {
+    id: 'crewmate',
+    name: 'Crewmate',
+    faction: 'crewmate',
+    accent: '#22d3ee',
+    summary: 'Complete all station tasks and vote out the Impostors.',
+  },
+  sheriff: {
+    id: 'sheriff',
+    name: 'Sheriff',
+    faction: 'crewmate',
+    accent: '#facc15',
+    summary: 'Eliminate an Impostor with [F], but shooting an innocent eliminates you!',
+  },
+  engineer: {
+    id: 'engineer',
+    name: 'Engineer',
+    faction: 'crewmate',
+    accent: '#38bdf8',
+    summary: 'Complete tasks and use station Vents [V] to patrol corridors fast.',
+  },
+  medic: {
+    id: 'medic',
+    name: 'Medic',
+    faction: 'crewmate',
+    accent: '#10b981',
+    summary: 'Protect a crewmate with a Shield [Q] to block an assassination.',
+  },
+  impostor: {
+    id: 'impostor',
+    name: 'Impostor',
+    faction: 'impostor',
+    accent: '#f43f5e',
+    summary: 'Eliminate crewmates quietly, use vents, and trigger sabotages.',
+  },
+  shapeshifter: {
+    id: 'shapeshifter',
+    name: 'Shapeshifter',
+    faction: 'impostor',
+    accent: '#e11d48',
+    summary: 'Disguise [Q] as a nearby crewmate to frame them after a kill!',
+  },
+};
+
+export interface EnabledRolesConfig {
+  sheriff: boolean;
+  engineer: boolean;
+  medic: boolean;
+  shapeshifter: boolean;
+}
 
 export type GamePhase =
   | 'lobby'
@@ -123,10 +197,23 @@ export type OutfitId =
   | 'captain'
   | 'hoodie';
 
+export type PetId =
+  | 'none'
+  | 'minicrew'
+  | 'drone'
+  | 'dog'
+  | 'cat'
+  | 'crab'
+  | 'slime';
+
 export interface CosmeticOption<T extends string> {
   id: T;
   name: string;
   accent: string;
+}
+
+export interface PetOption extends CosmeticOption<PetId> {
+  unlockLevel: number;
 }
 
 export const HATS: CosmeticOption<HatId>[] = [
@@ -149,12 +236,23 @@ export const OUTFITS: CosmeticOption<OutfitId>[] = [
   { id: 'hoodie', name: 'Crew Vest', accent: '#f97316' },
 ];
 
+export const PETS: PetOption[] = [
+  { id: 'none', name: 'No Pet', accent: '#64748b', unlockLevel: 1 },
+  { id: 'minicrew', name: 'Mini Crew', accent: '#22d3ee', unlockLevel: 1 },
+  { id: 'drone', name: 'Holo Drone', accent: '#38bdf8', unlockLevel: 1 },
+  { id: 'dog', name: 'Astro Pup', accent: '#f59e0b', unlockLevel: 2 },
+  { id: 'cat', name: 'Cyber Kitty', accent: '#f472b6', unlockLevel: 3 },
+  { id: 'crab', name: 'Orbit Crab', accent: '#ef4444', unlockLevel: 4 },
+  { id: 'slime', name: 'Star Slime', accent: '#10b981', unlockLevel: 5 },
+];
+
 export interface CrewActor {
   id: string;
   name: string;
   color: SuitColor;
   hatId: HatId;
   outfitId: OutfitId;
+  petId: PetId;
   role: Role;
   alive: boolean;
   isPlayer: boolean;
@@ -168,6 +266,16 @@ export interface CrewActor {
   inVent: boolean;
   currentVentId: string | null;
   killCooldown: number;
+  abilityCooldown: number;
+  shielded?: boolean;
+  disguisedAs?: {
+    actorId: string;
+    name: string;
+    colorId: string;
+    hatId: HatId;
+    outfitId: OutfitId;
+  } | null;
+  disguiseTimer?: number;
   // AI state
   path: string[];
   targetWaypointId: string | null;
@@ -227,6 +335,7 @@ export interface ProximityPrompt {
   nearestTask: TaskStation | null;
   nearestBody: DeadBody | null;
   nearestVictim: CrewActor | null;
+  nearestSpecialTarget: CrewActor | null;
   nearestVent: VentNode | null;
   nearEmergencyButton: boolean;
   nearWardrobe: boolean;
@@ -238,9 +347,22 @@ export interface LobbyConfig {
   playerColorId: string;
   playerHatId: HatId;
   playerOutfitId: OutfitId;
-  preferredRole: 'random' | 'crewmate' | 'impostor';
+  playerPetId: PetId;
+  preferredRole: 'random' | Role;
   totalPlayers: number; // 6 to 9
   impostorCount: number; // 1 or 2
+  enabledRoles: EnabledRolesConfig;
+}
+
+export interface KillCinematicEvent {
+  id: number;
+  killerName: string;
+  killerColor: SuitColor;
+  victimName: string;
+  victimColor: SuitColor;
+  playerIsKiller: boolean;
+  playerIsVictim: boolean;
+  shieldBlocked?: boolean;
 }
 
 export interface HudSnapshot {
@@ -248,9 +370,13 @@ export interface HudSnapshot {
   playerRole: Role;
   playerAlive: boolean;
   playerInVent: boolean;
+  playerShielded: boolean;
+  playerDisguisedName: string | null;
+  playerDisguiseTimer: number;
   playerRoomName: string;
   playerPos: { x: number; z: number; rotY: number };
   killCooldown: number;
+  abilityCooldown: number;
   emergencyCooldown: number;
   tasksCompleted: number;
   tasksTotal: number;
@@ -264,12 +390,13 @@ export interface HudSnapshot {
     color: SuitColor;
     hatId: HatId;
     outfitId: OutfitId;
+    petId: PetId;
     alive: boolean;
     role: Role;
     isPlayer: boolean;
   }[];
   bodiesCount: number;
-  winner: Role | null;
+  winner: 'crewmate' | 'impostor' | null;
   winReason: string;
 }
 
@@ -287,6 +414,7 @@ export interface MpLobbyPlayer {
   colorId: string;
   hatId: HatId;
   outfitId: OutfitId;
+  petId: PetId;
   isHost: boolean;
 }
 
@@ -295,6 +423,7 @@ export interface MpRoomState {
   hostId: string;
   phase: 'lobby' | 'playing' | 'meeting' | 'gameover';
   impostorCount: number;
+  enabledRoles: EnabledRolesConfig;
   players: MpLobbyPlayer[];
 }
 
@@ -304,6 +433,7 @@ export interface MpActorSnapshot {
   colorId: string;
   hatId: HatId;
   outfitId: OutfitId;
+  petId: PetId;
   role: Role;
   alive: boolean;
   x: number;
@@ -314,6 +444,16 @@ export interface MpActorSnapshot {
   inVent: boolean;
   currentVentId: string | null;
   killCooldown: number;
+  abilityCooldown: number;
+  shielded?: boolean;
+  disguisedAs?: {
+    actorId: string;
+    name: string;
+    colorId: string;
+    hatId: HatId;
+    outfitId: OutfitId;
+  } | null;
+  disguiseTimer?: number;
   assignedTaskIds: string[];
   completedTaskIds: string[];
 }
@@ -329,8 +469,16 @@ export interface MpWorldSnapshot {
   tasksCompleted: number;
   tasksTotal: number;
   meeting: MeetingState | null;
-  winner: Role | null;
+  winner: 'crewmate' | 'impostor' | null;
   winReason: string;
+}
+
+export interface PlayerProfile {
+  exp: number;
+  wins: number;
+  matches: number;
+  tasksCompleted: number;
+  kills: number;
 }
 
 declare global {
@@ -340,4 +488,3 @@ declare global {
     };
   }
 }
-

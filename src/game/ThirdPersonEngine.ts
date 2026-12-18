@@ -20,6 +20,7 @@ import {
   buildStationScene,
   createCrewmateMesh,
   createDeadBodyMesh,
+  createKillBurstMesh,
 } from './models';
 import { ProceduralTextures, createProceduralTextures } from './textures';
 import {
@@ -30,17 +31,21 @@ import {
   HATS,
   HatId,
   HudSnapshot,
+  KillCinematicEvent,
   LobbyConfig,
   MpWorldSnapshot,
   OUTFITS,
   OutfitId,
+  PETS,
+  PetId,
   ProximityPrompt,
   Role,
   SUIT_COLORS,
   SabotageState,
   SabotageType,
-  SuitColor,
   VentNode,
+  isCrewRole,
+  isImpostorRole,
 } from './types';
 
 // Module-level reusable math helpers (zero GC inside animation loop)
@@ -68,10 +73,12 @@ export interface EngineCallbacks {
     caller: CrewActor,
     body?: DeadBody
   ) => void;
-  onGameOver: (winner: Role, reason: string) => void;
+  onGameOver: (winner: 'crewmate' | 'impostor', reason: string) => void;
+  onKillCinematic?: (evt: KillCinematicEvent) => void;
   onMpMove?: (x: number, z: number, rotationY: number, walkPhase: number) => void;
   onMpCompleteTask?: (taskId: string) => void;
   onMpKill?: (targetId: string) => void;
+  onMpAbility?: (targetId: string) => void;
   onMpVent?: (inVent: boolean, ventId: string | null, x: number, z: number) => void;
   onMpSabotage?: (type: Exclude<SabotageType, null>) => void;
   onMpFixSabotage?: () => void;
@@ -100,10 +107,12 @@ export class ThirdPersonEngine {
   // Dynamic meshes
   private actorRigs = new Map<string, CrewmateRig>();
   private bodyMeshes = new Map<string, THREE.Group>();
+  private killBurstEffects: { mesh: THREE.Group; age: number }[] = [];
   private lobbyPreviewRig: CrewmateRig | null = null;
   private lobbyPreviewColorId = 'crimson';
   private lobbyPreviewHatId: HatId = 'none';
   private lobbyPreviewOutfitId: OutfitId = 'standard';
+  private lobbyPreviewPetId: PetId = 'none';
 
   // Game State
   public mode: 'singleplayer' | 'multiplayer' = 'singleplayer';
@@ -114,10 +123,13 @@ export class ThirdPersonEngine {
   public sabotage: SabotageState = { type: null, timer: 0, fixedByPlayer: false };
   private sabotageCooldown = 12;
   private emergencyCooldown = 10;
-  private winner: Role | null = null;
+  private winner: 'crewmate' | 'impostor' | null = null;
   private winReason = '';
   private totalTasksTarget = 0;
   private totalTasksCompleted = 0;
+  private playerKillsCount = 0;
+  private killCamTimer = 0;
+  private killEventSeq = 1;
   private elapsedTime = 0;
   private hudEmitAccum = 0;
   private mpMoveAccum = 0;
@@ -250,11 +262,13 @@ export class ThirdPersonEngine {
   public rebuildLobbyPreview(
     colorId: string,
     hatId: HatId = this.lobbyPreviewHatId,
-    outfitId: OutfitId = this.lobbyPreviewOutfitId
+    outfitId: OutfitId = this.lobbyPreviewOutfitId,
+    petId: PetId = this.lobbyPreviewPetId
   ) {
     this.lobbyPreviewColorId = colorId;
     this.lobbyPreviewHatId = hatId;
     this.lobbyPreviewOutfitId = outfitId;
+    this.lobbyPreviewPetId = petId;
 
     const suit = SUIT_COLORS.find((c) => c.id === colorId) ?? SUIT_COLORS[0];
     if (!this.lobbyPreviewRig) {
@@ -266,22 +280,24 @@ export class ThirdPersonEngine {
       this.lobbyPreviewRig.group.position.set(0, 0, 5.2);
       this.scene.add(this.lobbyPreviewRig.group);
     }
-    applyRigAppearance(this.lobbyPreviewRig, suit, hatId, outfitId);
+    applyRigAppearance(this.lobbyPreviewRig, suit, hatId, outfitId, petId);
     this.lobbyPreviewRig.group.visible = this.phase === 'lobby';
   }
 
   public updatePlayerAppearance(
     colorId: string,
     hatId: HatId,
-    outfitId: OutfitId
+    outfitId: OutfitId,
+    petId: PetId = this.lobbyPreviewPetId
   ) {
     const suit = SUIT_COLORS.find((c) => c.id === colorId) ?? SUIT_COLORS[0];
     this.lobbyPreviewColorId = colorId;
     this.lobbyPreviewHatId = hatId;
     this.lobbyPreviewOutfitId = outfitId;
+    this.lobbyPreviewPetId = petId;
 
     if (this.phase === 'lobby') {
-      this.rebuildLobbyPreview(colorId, hatId, outfitId);
+      this.rebuildLobbyPreview(colorId, hatId, outfitId, petId);
       return;
     }
 
@@ -290,11 +306,12 @@ export class ThirdPersonEngine {
     p.color = suit;
     p.hatId = hatId;
     p.outfitId = outfitId;
+    p.petId = petId;
 
     const rig = this.actorRigs.get(p.id);
     if (rig) {
-      applyRigAppearance(rig, suit, hatId, outfitId);
-      if (p.role === 'impostor') {
+      applyRigAppearance(rig, suit, hatId, outfitId, petId);
+      if (isImpostorRole(p.role)) {
         (rig.ringMesh.material as THREE.MeshBasicMaterial).color.setHex(0xef4444);
       }
     }
@@ -324,6 +341,8 @@ export class ThirdPersonEngine {
     this.actorRigs.clear();
     this.bodyMeshes.forEach((m) => this.scene.remove(m));
     this.bodyMeshes.clear();
+    this.killBurstEffects.forEach((fx) => this.scene.remove(fx.mesh));
+    this.killBurstEffects = [];
 
     if (this.lobbyPreviewRig) {
       this.lobbyPreviewRig.group.visible = false;
@@ -335,6 +354,8 @@ export class ThirdPersonEngine {
     this.emergencyCooldown = 12;
     this.winner = null;
     this.winReason = '';
+    this.playerKillsCount = 0;
+    this.killCamTimer = 0;
     this.elapsedTime = 0;
 
     const playerColor =
@@ -347,22 +368,57 @@ export class ThirdPersonEngine {
     const total = Math.max(5, Math.min(9, config.totalPlayers));
     const impCount = Math.min(config.impostorCount, total >= 7 ? 2 : 1);
 
-    // Determine player role
-    let playerRole: Role = 'crewmate';
-    if (config.preferredRole === 'impostor') {
-      playerRole = 'impostor';
-    } else if (config.preferredRole === 'random') {
-      playerRole = Math.random() < impCount / total ? 'impostor' : 'crewmate';
+    // Build full role deck honoring enabled Special Roles
+    const enabled = config.enabledRoles ?? {
+      sheriff: true,
+      engineer: true,
+      medic: true,
+      shapeshifter: true,
+    };
+
+    const impDeck: Role[] = [];
+    if (enabled.shapeshifter && impCount >= 1) {
+      impDeck.push('shapeshifter');
+    }
+    while (impDeck.length < impCount) {
+      impDeck.push('impostor');
     }
 
-    // Assign remaining impostor slots to bots
-    const botCount = total - 1;
-    const remainingImps = Math.max(0, impCount - (playerRole === 'impostor' ? 1 : 0));
-    const botRoles: Role[] = Array(botCount).fill('crewmate');
-    for (let i = 0; i < remainingImps; i++) {
-      botRoles[i] = 'impostor';
+    const crewCountNeeded = total - impDeck.length;
+    const crewDeck: Role[] = [];
+    if (enabled.sheriff && crewDeck.length < crewCountNeeded) crewDeck.push('sheriff');
+    if (enabled.medic && crewDeck.length < crewCountNeeded) crewDeck.push('medic');
+    if (enabled.engineer && crewDeck.length < crewCountNeeded) crewDeck.push('engineer');
+    while (crewDeck.length < crewCountNeeded) {
+      crewDeck.push('crewmate');
     }
-    botRoles.sort(() => Math.random() - 0.5);
+
+    const fullDeck = [...impDeck, ...crewDeck].sort(() => Math.random() - 0.5);
+    let playerRole: Role = fullDeck[0];
+    if (config.preferredRole !== 'random') {
+      const idx = fullDeck.indexOf(config.preferredRole);
+      if (idx !== -1) {
+        [fullDeck[0], fullDeck[idx]] = [fullDeck[idx], fullDeck[0]];
+        playerRole = fullDeck[0];
+      } else if (isImpostorRole(config.preferredRole)) {
+        const impIdx = fullDeck.findIndex((r) => isImpostorRole(r));
+        if (impIdx !== -1) {
+          fullDeck[impIdx] = config.preferredRole;
+          [fullDeck[0], fullDeck[impIdx]] = [fullDeck[impIdx], fullDeck[0]];
+          playerRole = fullDeck[0];
+        }
+      } else {
+        const crewIdx = fullDeck.findIndex((r) => isCrewRole(r));
+        if (crewIdx !== -1) {
+          fullDeck[crewIdx] = config.preferredRole;
+          [fullDeck[0], fullDeck[crewIdx]] = [fullDeck[crewIdx], fullDeck[0]];
+          playerRole = fullDeck[0];
+        }
+      }
+    }
+
+    const botCount = total - 1;
+    const botRoles = fullDeck.slice(1).sort(() => Math.random() - 0.5);
 
     this.actors = [];
     const spawnAngleStep = (Math.PI * 2) / total;
@@ -381,6 +437,7 @@ export class ThirdPersonEngine {
       color: playerColor,
       hatId: config.playerHatId,
       outfitId: config.playerOutfitId,
+      petId: config.playerPetId ?? 'none',
       role: playerRole,
       alive: true,
       isPlayer: true,
@@ -393,7 +450,11 @@ export class ThirdPersonEngine {
       currentRoomName: 'Cafeteria',
       inVent: false,
       currentVentId: null,
-      killCooldown: playerRole === 'impostor' ? 12 : 0,
+      killCooldown: isImpostorRole(playerRole) || playerRole === 'sheriff' ? 12 : 0,
+      abilityCooldown: playerRole === 'medic' || playerRole === 'shapeshifter' ? 10 : 0,
+      shielded: false,
+      disguisedAs: null,
+      disguiseTimer: 0,
       path: [],
       targetWaypointId: null,
       pauseTimer: 0,
@@ -406,9 +467,10 @@ export class ThirdPersonEngine {
     };
     this.actors.push(playerActor);
 
-    // Create AI Bots with varied hats and outfits
+    // Create AI Bots with varied hats, outfits, and occasional pets
     const botHatPool = HATS.map((h) => h.id);
     const botOutfitPool = OUTFITS.map((o) => o.id);
+    const botPetPool: PetId[] = PETS.map((p) => p.id);
     for (let i = 0; i < botCount; i++) {
       const ang = (i + 1) * spawnAngleStep;
       const role = botRoles[i];
@@ -418,6 +480,10 @@ export class ThirdPersonEngine {
         color: remainingColors[i % remainingColors.length],
         hatId: botHatPool[Math.floor(Math.random() * botHatPool.length)],
         outfitId: botOutfitPool[Math.floor(Math.random() * botOutfitPool.length)],
+        petId:
+          Math.random() < 0.45
+            ? botPetPool[Math.floor(Math.random() * botPetPool.length)]
+            : 'none',
         role,
         alive: true,
         isPlayer: false,
@@ -430,7 +496,11 @@ export class ThirdPersonEngine {
         currentRoomName: 'Cafeteria',
         inVent: false,
         currentVentId: null,
-        killCooldown: role === 'impostor' ? 16 : 0,
+        killCooldown: isImpostorRole(role) || role === 'sheriff' ? 16 : 0,
+        abilityCooldown: role === 'medic' || role === 'shapeshifter' ? 12 : 0,
+        shielded: false,
+        disguisedAs: null,
+        disguiseTimer: 0,
         path: [],
         targetWaypointId: null,
         pauseTimer: 0.6 + Math.random() * 1.4,
@@ -452,11 +522,11 @@ export class ThirdPersonEngine {
         this.textures.contactShadow,
         this.isSoftwareGl
       );
-      applyRigAppearance(rig, actor.color, actor.hatId, actor.outfitId);
+      applyRigAppearance(rig, actor.color, actor.hatId, actor.outfitId, actor.petId);
       rig.group.position.set(actor.x, 0, actor.z);
       rig.group.rotation.y = actor.rotationY;
-      // Show subtle impostor red ring only if player is impostor and actor is teammate
-      if (playerRole === 'impostor' && actor.role === 'impostor') {
+      // Show subtle impostor red ring only if player is impostor-faction and actor is teammate
+      if (isImpostorRole(playerRole) && isImpostorRole(actor.role)) {
         (rig.ringMesh.material as THREE.MeshBasicMaterial).color.setHex(0xef4444);
         (rig.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.75;
       } else if (actor.isPlayer) {
@@ -493,6 +563,8 @@ export class ThirdPersonEngine {
     this.actorRigs.clear();
     this.bodyMeshes.forEach((m) => this.scene.remove(m));
     this.bodyMeshes.clear();
+    this.killBurstEffects.forEach((fx) => this.scene.remove(fx.mesh));
+    this.killBurstEffects = [];
     this.actors = [];
     this.bodies = [];
 
@@ -501,6 +573,8 @@ export class ThirdPersonEngine {
     }
 
     this.elapsedTime = 0;
+    this.playerKillsCount = 0;
+    this.killCamTimer = 0;
     this.winner = null;
     this.winReason = '';
     this.applyMultiplayerSnapshot(world);
@@ -531,25 +605,39 @@ export class ThirdPersonEngine {
 
     const nextActors: CrewActor[] = [];
     for (const snap of world.actors) {
+      const displayColorId = snap.disguisedAs?.colorId ?? snap.colorId;
+      const displayHatId = snap.disguisedAs?.hatId ?? snap.hatId;
+      const displayOutfitId = snap.disguisedAs?.outfitId ?? snap.outfitId;
       const suit = SUIT_COLORS.find((c) => c.id === snap.colorId) ?? SUIT_COLORS[0];
+      const displaySuit =
+        SUIT_COLORS.find((c) => c.id === displayColorId) ?? suit;
       const isMe = snap.id === this.localPlayerId;
       const prev = existingMap.get(snap.id);
 
       if (prev) {
+        const prevDispColor = prev.disguisedAs?.colorId ?? prev.color.id;
+        const prevDispHat = prev.disguisedAs?.hatId ?? prev.hatId;
+        const prevDispOutfit = prev.disguisedAs?.outfitId ?? prev.outfitId;
         const appearanceChanged =
-          prev.color.id !== suit.id ||
-          prev.hatId !== snap.hatId ||
-          prev.outfitId !== snap.outfitId;
+          prevDispColor !== displayColorId ||
+          prevDispHat !== displayHatId ||
+          prevDispOutfit !== displayOutfitId ||
+          prev.petId !== snap.petId;
 
         prev.name = snap.name;
         prev.color = suit;
         prev.hatId = snap.hatId;
         prev.outfitId = snap.outfitId;
+        prev.petId = snap.petId ?? 'none';
         prev.role = snap.role;
         prev.alive = snap.alive;
         prev.inVent = snap.inVent;
         prev.currentVentId = snap.currentVentId;
         prev.killCooldown = snap.killCooldown;
+        prev.abilityCooldown = snap.abilityCooldown ?? 0;
+        prev.shielded = Boolean(snap.shielded);
+        prev.disguisedAs = snap.disguisedAs ?? null;
+        prev.disguiseTimer = snap.disguiseTimer ?? 0;
         prev.assignedTaskIds = snap.assignedTaskIds;
         prev.completedTaskIds = snap.completedTaskIds;
         prev.currentRoomName = snap.currentRoomName;
@@ -566,7 +654,7 @@ export class ThirdPersonEngine {
 
         const rig = this.actorRigs.get(prev.id);
         if (rig && appearanceChanged) {
-          applyRigAppearance(rig, suit, snap.hatId, snap.outfitId);
+          applyRigAppearance(rig, displaySuit, displayHatId, displayOutfitId, prev.petId);
         }
         nextActors.push(prev);
       } else {
@@ -576,6 +664,7 @@ export class ThirdPersonEngine {
           color: suit,
           hatId: snap.hatId,
           outfitId: snap.outfitId,
+          petId: snap.petId ?? 'none',
           role: snap.role,
           alive: snap.alive,
           isPlayer: isMe,
@@ -589,6 +678,10 @@ export class ThirdPersonEngine {
           inVent: snap.inVent,
           currentVentId: snap.currentVentId,
           killCooldown: snap.killCooldown,
+          abilityCooldown: snap.abilityCooldown ?? 0,
+          shielded: Boolean(snap.shielded),
+          disguisedAs: snap.disguisedAs ?? null,
+          disguiseTimer: snap.disguiseTimer ?? 0,
           path: [],
           targetWaypointId: null,
           pauseTimer: 0,
@@ -601,14 +694,14 @@ export class ThirdPersonEngine {
         };
 
         const rig = createCrewmateMesh(
-          actor.color,
+          displaySuit,
           this.textures.contactShadow,
           this.isSoftwareGl
         );
         rig.group.position.set(actor.x, 0, actor.z);
-        applyRigAppearance(rig, actor.color, actor.hatId, actor.outfitId);
-        const myRole = world.actors.find((x) => x.id === this.localPlayerId)?.role;
-        if (myRole === 'impostor' && actor.role === 'impostor') {
+        applyRigAppearance(rig, displaySuit, displayHatId, displayOutfitId, actor.petId);
+        const myRole = world.actors.find((x) => x.id === this.localPlayerId)?.role ?? 'crewmate';
+        if (isImpostorRole(myRole) && isImpostorRole(actor.role)) {
           (rig.ringMesh.material as THREE.MeshBasicMaterial).color.setHex(0xef4444);
           (rig.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.72;
         } else if (actor.isPlayer) {
@@ -671,6 +764,8 @@ export class ThirdPersonEngine {
     this.actorRigs.clear();
     this.bodyMeshes.forEach((m) => this.scene.remove(m));
     this.bodyMeshes.clear();
+    this.killBurstEffects.forEach((fx) => this.scene.remove(fx.mesh));
+    this.killBurstEffects = [];
     this.actors = [];
     this.bodies = [];
     this.sabotage = { type: null, timer: 0, fixedByPlayer: false };
@@ -678,7 +773,8 @@ export class ThirdPersonEngine {
     this.rebuildLobbyPreview(
       this.lobbyPreviewColorId,
       this.lobbyPreviewHatId,
-      this.lobbyPreviewOutfitId
+      this.lobbyPreviewOutfitId,
+      this.lobbyPreviewPetId
     );
     this.emitHud();
   }
@@ -717,9 +813,68 @@ export class ThirdPersonEngine {
     this.emitHud();
   }
 
+  public getMatchStats(): { tasksDone: number; killsDone: number } {
+    const p = this.getPlayer();
+    return {
+      tasksDone: p?.completedTaskIds.length ?? 0,
+      killsDone: this.playerKillsCount,
+    };
+  }
+
+  public triggerExternalKillEffect(
+    killerId: string,
+    victimId: string,
+    shieldBlocked = false
+  ) {
+    const killer = this.actors.find((a) => a.id === killerId);
+    const victim = this.actors.find((a) => a.id === victimId);
+    if (!killer || !victim) return;
+    if (killer.isPlayer && !shieldBlocked) {
+      this.playerKillsCount += 1;
+    }
+    this.spawnKillEffect(victim.x, victim.z, killer, victim, shieldBlocked);
+  }
+
+  private spawnKillEffect(
+    x: number,
+    z: number,
+    killer: CrewActor,
+    victim: CrewActor,
+    shieldBlocked = false
+  ) {
+    const burst = createKillBurstMesh();
+    burst.position.set(x, 0, z);
+    this.scene.add(burst);
+    this.killBurstEffects.push({ mesh: burst, age: 0 });
+
+    const p = this.getPlayer();
+    const dist = p ? Math.hypot(x - p.x, z - p.z) : 99;
+    if (killer.isPlayer || victim.isPlayer || dist < 12) {
+      if (killer.isPlayer || victim.isPlayer) {
+        this.killCamTimer = 0.85;
+      }
+      this.callbacks.onKillCinematic?.({
+        id: this.killEventSeq++,
+        killerName: killer.disguisedAs?.name ?? killer.name,
+        killerColor: killer.disguisedAs
+          ? SUIT_COLORS.find((c) => c.id === killer.disguisedAs!.colorId) ?? killer.color
+          : killer.color,
+        victimName: victim.name,
+        victimColor: victim.color,
+        playerIsKiller: killer.isPlayer,
+        playerIsVictim: victim.isPlayer,
+        shieldBlocked,
+      });
+    }
+  }
+
   public playerKillNearest() {
     const p = this.getPlayer();
-    if (!p || !p.alive || p.role !== 'impostor' || p.killCooldown > 0 || p.inVent) return;
+    if (!p || !p.alive || p.killCooldown > 0 || p.inVent) return;
+    const isImp = isImpostorRole(p.role);
+    const isSheriff = p.role === 'sheriff';
+    if (!isImp && !isSheriff) return;
+
     const prompts = this.computePrompts(p);
     if (!prompts.nearestVictim) return;
 
@@ -729,14 +884,74 @@ export class ThirdPersonEngine {
       return;
     }
 
+    if (isSheriff) {
+      const target = prompts.nearestVictim;
+      if (isImpostorRole(target.role)) {
+        this.playerKillsCount += 1;
+        this.executeKill(p, target);
+      } else {
+        // Sheriff misfired on an innocent crewmate: Sheriff is eliminated!
+        this.executeKill(target, p);
+      }
+      p.killCooldown = 22;
+      this.emitHud();
+      return;
+    }
+
+    const wasShielded = Boolean(prompts.nearestVictim.shielded);
+    if (!wasShielded) {
+      this.playerKillsCount += 1;
+    }
     this.executeKill(p, prompts.nearestVictim);
-    p.killCooldown = 20;
+    p.killCooldown = wasShielded ? 12 : 20;
     this.emitHud();
+  }
+
+  public playerUseAbility() {
+    const p = this.getPlayer();
+    if (!p || !p.alive || p.inVent || p.abilityCooldown > 0) return;
+    if (p.role !== 'medic' && p.role !== 'shapeshifter') return;
+
+    const prompts = this.computePrompts(p);
+    const target = prompts.nearestSpecialTarget;
+    if (!target) return;
+
+    if (this.mode === 'multiplayer') {
+      soundEngine.playTaskComplete();
+      this.callbacks.onMpAbility?.(target.id);
+      return;
+    }
+
+    if (p.role === 'medic') {
+      target.shielded = true;
+      p.abilityCooldown = 22;
+      soundEngine.playTaskComplete();
+    } else if (p.role === 'shapeshifter') {
+      this.applyDisguise(p, target);
+      p.abilityCooldown = 26;
+      soundEngine.playVent();
+    }
+    this.emitHud();
+  }
+
+  private applyDisguise(shifter: CrewActor, target: CrewActor) {
+    shifter.disguisedAs = {
+      actorId: target.id,
+      name: target.name,
+      colorId: target.color.id,
+      hatId: target.hatId,
+      outfitId: target.outfitId,
+    };
+    shifter.disguiseTimer = 14;
+    const rig = this.actorRigs.get(shifter.id);
+    if (rig) {
+      applyRigAppearance(rig, target.color, target.hatId, target.outfitId, shifter.petId);
+    }
   }
 
   public playerToggleOrCycleVent() {
     const p = this.getPlayer();
-    if (!p || !p.alive || p.role !== 'impostor') return;
+    if (!p || !p.alive || (!isImpostorRole(p.role) && p.role !== 'engineer')) return;
 
     if (!p.inVent) {
       const prompts = this.computePrompts(p);
@@ -830,7 +1045,7 @@ export class ThirdPersonEngine {
       this.emitHud();
       return;
     }
-    if (prompts.nearestTask && p.role === 'crewmate') {
+    if (prompts.nearestTask && isCrewRole(p.role)) {
       soundEngine.playClick();
       this.phase = 'task_modal';
       this.callbacks.onOpenTask(prompts.nearestTask.id);
@@ -901,11 +1116,18 @@ export class ThirdPersonEngine {
       a.currentVentId = null;
       a.sawKillById = null;
       a.sightings = [];
-      if (a.role === 'impostor') a.killCooldown = Math.max(a.killCooldown, 14);
+      if (a.disguisedAs) {
+        a.disguisedAs = null;
+        a.disguiseTimer = 0;
+      }
+      if (isImpostorRole(a.role) || a.role === 'sheriff') {
+        a.killCooldown = Math.max(a.killCooldown, 14);
+      }
       const rig = this.actorRigs.get(a.id);
       if (rig) {
         rig.group.visible = true;
         rig.group.position.set(a.x, 0, a.z);
+        applyRigAppearance(rig, a.color, a.hatId, a.outfitId, a.petId);
       }
       if (!a.isPlayer) assignNextBotGoal(a, this.sabotage);
     });
@@ -918,8 +1140,18 @@ export class ThirdPersonEngine {
 
   private executeKill(killer: CrewActor, victim: CrewActor) {
     if (!victim.alive) return;
+
+    // Check Medic Shield protection
+    if (victim.shielded) {
+      victim.shielded = false;
+      soundEngine.playTaskComplete();
+      this.spawnKillEffect(victim.x, victim.z, killer, victim, true);
+      return;
+    }
+
     victim.alive = false;
     soundEngine.playKill();
+    this.spawnKillEffect(victim.x, victim.z, killer, victim, false);
 
     // Hide victim rig, spawn dead body mesh
     const rig = this.actorRigs.get(victim.id);
@@ -965,15 +1197,15 @@ export class ThirdPersonEngine {
   }
 
   private recomputeTaskProgress() {
-    const crew = this.actors.filter((a) => a.role === 'crewmate');
+    const crew = this.actors.filter((a) => isCrewRole(a.role));
     this.totalTasksTarget = crew.reduce((sum, a) => sum + a.assignedTaskIds.length, 0);
     this.totalTasksCompleted = crew.reduce((sum, a) => sum + a.completedTaskIds.length, 0);
   }
 
   private checkWinConditions() {
     if (this.phase === 'gameover') return;
-    const aliveCrew = this.actors.filter((a) => a.alive && a.role === 'crewmate').length;
-    const aliveImps = this.actors.filter((a) => a.alive && a.role === 'impostor').length;
+    const aliveCrew = this.actors.filter((a) => a.alive && isCrewRole(a.role)).length;
+    const aliveImps = this.actors.filter((a) => a.alive && isImpostorRole(a.role)).length;
 
     if (aliveImps === 0) {
       this.winner = 'crewmate';
@@ -1010,7 +1242,7 @@ export class ThirdPersonEngine {
   private updateTaskBeacons() {
     const p = this.getPlayer();
     this.station.taskBeaconMeshes.forEach((mesh, taskId) => {
-      if (!p || p.role !== 'crewmate') {
+      if (!p || !isCrewRole(p.role)) {
         mesh.visible = false;
       } else {
         const assigned = p.assignedTaskIds.includes(taskId);
@@ -1027,7 +1259,7 @@ export class ThirdPersonEngine {
 
   private computePrompts(p: CrewActor): ProximityPrompt {
     let nearestTask = null;
-    if (p.role === 'crewmate' && p.alive) {
+    if (isCrewRole(p.role) && p.alive) {
       let bestD = 3.2;
       for (const t of TASK_STATIONS) {
         if (p.assignedTaskIds.includes(t.id) && !p.completedTaskIds.includes(t.id)) {
@@ -1054,10 +1286,11 @@ export class ThirdPersonEngine {
     }
 
     let nearestVictim: CrewActor | null = null;
-    if (p.alive && p.role === 'impostor') {
-      let bestD = 3.0;
+    if (p.alive && (isImpostorRole(p.role) || p.role === 'sheriff')) {
+      let bestD = p.role === 'sheriff' ? 3.2 : 3.0;
       for (const other of this.actors) {
-        if (!other.alive || other.role === 'impostor' || other.inVent) continue;
+        if (!other.alive || other.id === p.id || other.inVent) continue;
+        if (isImpostorRole(p.role) && isImpostorRole(other.role)) continue;
         const d = Math.hypot(other.x - p.x, other.z - p.z);
         if (d < bestD && hasLineOfSight(p.x, p.z, other.x, other.z)) {
           bestD = d;
@@ -1066,8 +1299,23 @@ export class ThirdPersonEngine {
       }
     }
 
+    let nearestSpecialTarget: CrewActor | null = null;
+    if (p.alive && (p.role === 'medic' || p.role === 'shapeshifter')) {
+      let bestD = p.role === 'medic' ? 3.3 : 9.5;
+      for (const other of this.actors) {
+        if (!other.alive || other.id === p.id || other.inVent) continue;
+        if (p.role === 'medic' && other.shielded) continue;
+        if (p.role === 'shapeshifter' && isImpostorRole(other.role)) continue;
+        const d = Math.hypot(other.x - p.x, other.z - p.z);
+        if (d < bestD && hasLineOfSight(p.x, p.z, other.x, other.z)) {
+          bestD = d;
+          nearestSpecialTarget = other;
+        }
+      }
+    }
+
     let nearestVent: VentNode | null = null;
-    if (p.alive && p.role === 'impostor') {
+    if (p.alive && (isImpostorRole(p.role) || p.role === 'engineer')) {
       let bestD = 2.8;
       for (const v of VENTS) {
         const d = Math.hypot(v.x - p.x, v.z - p.z);
@@ -1102,6 +1350,7 @@ export class ThirdPersonEngine {
       nearestTask,
       nearestBody,
       nearestVictim,
+      nearestSpecialTarget,
       nearestVent,
       nearEmergencyButton,
       nearWardrobe,
@@ -1120,9 +1369,6 @@ export class ThirdPersonEngine {
     if (this.keys['KeyS'] || this.keys['ArrowDown']) iz += 1;
     if (this.keys['KeyA'] || this.keys['ArrowLeft']) ix -= 1;
     if (this.keys['KeyD'] || this.keys['ArrowRight']) ix += 1;
-
-    // Camera keyboard rotation backup (Q/Z or Left/Right? Let's keep Q for Sabotage, use J/L or mouse drag!)
-    if (this.keys['KeyQ'] && p.role !== 'impostor') this.camYaw += dt * 2.0;
 
     const len = Math.hypot(ix, iz);
     if (len > 0.05) {
@@ -1179,7 +1425,8 @@ export class ThirdPersonEngine {
   private updateActorVisuals(dt: number) {
     const player = this.getPlayer();
     const isLightsOut = this.sabotage.type === 'lights';
-    const playerSeesFar = !isLightsOut || player?.role === 'impostor' || !player?.alive;
+    const playerSeesFar =
+      !isLightsOut || (player ? isImpostorRole(player.role) : false) || !player?.alive;
 
     for (const actor of this.actors) {
       const rig = this.actorRigs.get(actor.id);
@@ -1190,6 +1437,7 @@ export class ThirdPersonEngine {
         rig.group.visible = player ? !player.alive && actor.isPlayer : false;
         rig.group.position.set(actor.x, 0.45 + Math.sin(this.elapsedTime * 3) * 0.12, actor.z);
         rig.group.rotation.y = actor.rotationY;
+        rig.shieldMesh.visible = false;
         continue;
       }
 
@@ -1216,6 +1464,38 @@ export class ThirdPersonEngine {
       rig.leftLeg.rotation.x = stride;
       rig.rightLeg.rotation.x = -stride;
       rig.bodyGroup.position.y = Math.abs(Math.sin(actor.walkPhase)) * 0.06;
+
+      // Companion Pet hop/hover & Medic Shield pulse
+      if (actor.petId && actor.petId !== 'none') {
+        const hover =
+          actor.petId === 'drone' || actor.petId === 'slime'
+            ? Math.sin(this.elapsedTime * 4.5 + actor.x) * 0.1
+            : Math.abs(Math.sin(actor.walkPhase * 1.15)) * 0.08;
+        rig.petSlot.position.y = hover;
+      }
+      rig.shieldMesh.visible = Boolean(actor.shielded);
+      if (rig.shieldMesh.visible) {
+        rig.shieldMesh.rotation.y += dt * 1.4;
+      }
+    }
+
+    // Animate 3D kill slash burst effects
+    for (let i = this.killBurstEffects.length - 1; i >= 0; i--) {
+      const fx = this.killBurstEffects[i];
+      fx.age += dt;
+      const progress = fx.age / 0.85;
+      const scale = 1 + progress * 1.8;
+      fx.mesh.scale.set(scale, 1 + progress * 0.4, scale);
+      fx.mesh.rotation.y += dt * 5;
+      fx.mesh.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
+          child.material.opacity = Math.max(0, 1 - progress);
+        }
+      });
+      if (progress >= 1) {
+        this.scene.remove(fx.mesh);
+        this.killBurstEffects.splice(i, 1);
+      }
     }
   }
 
@@ -1233,14 +1513,14 @@ export class ThirdPersonEngine {
     const p = this.getPlayer();
     const isLightsOut = this.sabotage.type === 'lights';
     const isReactor = this.sabotage.type === 'reactor';
-    const lightsDimFactor =
-      isLightsOut && p?.role === 'crewmate' && p?.alive ? 0.14 : 1.0;
+    const playerDimmed = isLightsOut && p && isCrewRole(p.role) && p.alive;
+    const lightsDimFactor = playerDimmed ? 0.14 : 1.0;
 
     // Smooth room light & fog response
-    const targetFog = isLightsOut && p?.role === 'crewmate' && p?.alive ? 0.095 : 0.015;
+    const targetFog = playerDimmed ? 0.095 : 0.015;
     this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFog, 5, dt);
 
-    const targetKey = isLightsOut && p?.role === 'crewmate' && p?.alive ? 0.22 : 1.35;
+    const targetKey = playerDimmed ? 0.22 : 1.35;
     this.keyLight.intensity = THREE.MathUtils.damp(this.keyLight.intensity, targetKey, 5, dt);
 
     const pulseRed = isReactor ? 0.5 + 0.5 * Math.sin(this.elapsedTime * 7) : 0;
@@ -1278,11 +1558,17 @@ export class ThirdPersonEngine {
 
     _camTarget.set(p.x, 1.35, p.z);
 
-    const horizDist = Math.cos(this.camPitch) * this.camDist;
-    const vertDist = Math.sin(this.camPitch) * this.camDist;
+    if (this.killCamTimer > 0) {
+      this.killCamTimer = Math.max(0, this.killCamTimer - dt);
+    }
+    const camKickOffset = this.killCamTimer > 0 ? Math.sin(this.killCamTimer * 40) * 0.14 : 0;
+    const effectiveDist = this.killCamTimer > 0 ? Math.max(3.4, this.camDist - 1.9) : this.camDist;
 
-    let rawX = p.x + Math.sin(this.camYaw) * horizDist;
-    let rawZ = p.z + Math.cos(this.camYaw) * horizDist;
+    const horizDist = Math.cos(this.camPitch) * effectiveDist;
+    const vertDist = Math.sin(this.camPitch) * effectiveDist;
+
+    let rawX = p.x + Math.sin(this.camYaw) * horizDist + camKickOffset;
+    let rawZ = p.z + Math.cos(this.camYaw) * horizDist - camKickOffset;
 
     // Prevent camera from clipping behind walls
     const clamped = clampCameraToWalls(p.x, p.z, rawX, rawZ, 0.6);
@@ -1310,6 +1596,21 @@ export class ThirdPersonEngine {
       if (this.mode === 'singleplayer') {
         if (p && p.killCooldown > 0) {
           p.killCooldown = Math.max(0, p.killCooldown - dt);
+        }
+        if (p && p.abilityCooldown > 0) {
+          p.abilityCooldown = Math.max(0, p.abilityCooldown - dt);
+        }
+        for (const a of this.actors) {
+          if (a.disguisedAs && typeof a.disguiseTimer === 'number') {
+            a.disguiseTimer = Math.max(0, a.disguiseTimer - dt);
+            if (a.disguiseTimer <= 0) {
+              a.disguisedAs = null;
+              const rig = this.actorRigs.get(a.id);
+              if (rig) {
+                applyRigAppearance(rig, a.color, a.hatId, a.outfitId, a.petId);
+              }
+            }
+          }
         }
         if (this.emergencyCooldown > 0) {
           this.emergencyCooldown = Math.max(0, this.emergencyCooldown - dt);
@@ -1365,6 +1666,12 @@ export class ThirdPersonEngine {
               this.recomputeTaskProgress();
               this.checkWinConditions();
             },
+            onBotShield: (_medic, target) => {
+              target.shielded = true;
+            },
+            onBotDisguise: (shifter, target) => {
+              this.applyDisguise(shifter, target);
+            },
           }
         );
       }
@@ -1419,6 +1726,7 @@ export class ThirdPersonEngine {
           nearestTask: null,
           nearestBody: null,
           nearestVictim: null,
+          nearestSpecialTarget: null,
           nearestVent: null,
           nearEmergencyButton: false,
           nearWardrobe: false,
@@ -1442,6 +1750,9 @@ export class ThirdPersonEngine {
       playerRole: p?.role ?? 'crewmate',
       playerAlive: p?.alive ?? true,
       playerInVent: p?.inVent ?? false,
+      playerShielded: Boolean(p?.shielded),
+      playerDisguisedName: p?.disguisedAs?.name ?? null,
+      playerDisguiseTimer: p?.disguiseTimer ?? 0,
       playerRoomName: p?.currentRoomName ?? 'Cafeteria',
       playerPos: {
         x: p?.x ?? 0,
@@ -1449,6 +1760,7 @@ export class ThirdPersonEngine {
         rotY: p?.rotationY ?? 0,
       },
       killCooldown: p?.killCooldown ?? 0,
+      abilityCooldown: p?.abilityCooldown ?? 0,
       emergencyCooldown: this.emergencyCooldown,
       tasksCompleted: this.totalTasksCompleted,
       tasksTotal: this.totalTasksTarget,
@@ -1462,6 +1774,7 @@ export class ThirdPersonEngine {
         color: a.color,
         hatId: a.hatId,
         outfitId: a.outfitId,
+        petId: a.petId,
         alive: a.alive,
         role: a.role,
         isPlayer: a.isPlayer,
@@ -1498,6 +1811,8 @@ export class ThirdPersonEngine {
       this.playerReportNearestBody();
     } else if (e.code === 'KeyF') {
       this.playerKillNearest();
+    } else if (e.code === 'KeyQ') {
+      this.playerUseAbility();
     } else if (e.code === 'KeyV') {
       this.playerToggleOrCycleVent();
     } else if (e.code === 'KeyM') {

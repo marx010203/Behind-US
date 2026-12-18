@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'http';
+import os from 'os';
 import path from 'path';
 import fs from 'fs';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -13,15 +14,21 @@ import {
   SUIT_COLORS,
   HATS,
   OUTFITS,
+  PETS,
+  ROLE_META,
+  isCrewRole,
+  isImpostorRole,
 } from './src/game/types.ts';
 import type {
   DeadBody,
+  EnabledRolesConfig,
   HatId,
   MeetingState,
   MpActorSnapshot,
   MpRoomState,
   MpWorldSnapshot,
   OutfitId,
+  PetId,
   Role,
   SabotageState,
   SabotageType,
@@ -37,13 +44,14 @@ interface ServerRoom {
   hostId: string;
   phase: 'lobby' | 'playing' | 'meeting' | 'gameover';
   impostorCount: number;
+  enabledRoles: EnabledRolesConfig;
   players: Map<string, ServerPlayer>;
   bodies: DeadBody[];
   sabotage: SabotageState;
   sabotageCooldown: number;
   emergencyCooldown: number;
   meeting: MeetingState | null;
-  winner: Role | null;
+  winner: 'crewmate' | 'impostor' | null;
   winReason: string;
 }
 
@@ -84,6 +92,11 @@ function sanitizeOutfitId(raw: unknown): OutfitId {
   return OUTFITS.some((o) => o.id === s) ? s : 'standard';
 }
 
+function sanitizePetId(raw: unknown): PetId {
+  const s = String(raw || '') as PetId;
+  return PETS.some((p) => p.id === s) ? s : 'none';
+}
+
 function sendJson(ws: WebSocket, type: string, payload: unknown) {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type, payload }));
@@ -96,12 +109,14 @@ function serializeRoomState(room: ServerRoom): MpRoomState {
     hostId: room.hostId,
     phase: room.phase,
     impostorCount: room.impostorCount,
+    enabledRoles: room.enabledRoles,
     players: Array.from(room.players.values()).map((p) => ({
       id: p.id,
       name: p.name,
       colorId: p.colorId,
       hatId: p.hatId,
       outfitId: p.outfitId,
+      petId: p.petId,
       isHost: p.id === room.hostId,
     })),
   };
@@ -111,7 +126,7 @@ function computeTaskProgress(room: ServerRoom): { completed: number; total: numb
   let completed = 0;
   let total = 0;
   for (const p of room.players.values()) {
-    if (p.role === 'crewmate') {
+    if (isCrewRole(p.role)) {
       total += p.assignedTaskIds.length;
       completed += p.completedTaskIds.length;
     }
@@ -130,6 +145,7 @@ function serializeWorldSnapshot(room: ServerRoom): MpWorldSnapshot {
       colorId: p.colorId,
       hatId: p.hatId,
       outfitId: p.outfitId,
+      petId: p.petId,
       role: p.role,
       alive: p.alive,
       x: p.x,
@@ -140,6 +156,10 @@ function serializeWorldSnapshot(room: ServerRoom): MpWorldSnapshot {
       inVent: p.inVent,
       currentVentId: p.currentVentId,
       killCooldown: p.killCooldown,
+      abilityCooldown: p.abilityCooldown,
+      shielded: p.shielded,
+      disguisedAs: p.disguisedAs,
+      disguiseTimer: p.disguiseTimer,
       assignedTaskIds: p.assignedTaskIds,
       completedTaskIds: p.completedTaskIds,
     })),
@@ -179,8 +199,8 @@ function broadcastEvent(room: ServerRoom, type: string, payload: unknown) {
 function checkWinConditions(room: ServerRoom): boolean {
   if (room.phase !== 'playing' && room.phase !== 'meeting') return false;
   const players = Array.from(room.players.values());
-  const aliveCrew = players.filter((p) => p.alive && p.role === 'crewmate').length;
-  const aliveImps = players.filter((p) => p.alive && p.role === 'impostor').length;
+  const aliveCrew = players.filter((p) => p.alive && isCrewRole(p.role)).length;
+  const aliveImps = players.filter((p) => p.alive && isImpostorRole(p.role)).length;
   const progress = computeTaskProgress(room);
 
   if (aliveImps === 0) {
@@ -222,18 +242,36 @@ function startMatch(room: ServerRoom) {
 
   const impCount =
     list.length >= 4 ? Math.min(2, Math.max(1, room.impostorCount)) : 1;
-  const shuffled = [...list].sort(() => Math.random() - 0.5);
-  const impIds = new Set(shuffled.slice(0, impCount).map((p) => p.id));
+  const crewNeeded = list.length - impCount;
 
+  const impRoles: Role[] = [];
+  if (room.enabledRoles.shapeshifter && impCount >= 1) {
+    impRoles.push('shapeshifter');
+  }
+  while (impRoles.length < impCount) {
+    impRoles.push('impostor');
+  }
+
+  const crewRoles: Role[] = [];
+  if (room.enabledRoles.sheriff && crewRoles.length < crewNeeded) crewRoles.push('sheriff');
+  if (room.enabledRoles.medic && crewRoles.length < crewNeeded) crewRoles.push('medic');
+  if (room.enabledRoles.engineer && crewRoles.length < crewNeeded) crewRoles.push('engineer');
+  while (crewRoles.length < crewNeeded) {
+    crewRoles.push('crewmate');
+  }
+
+  const roleDeck = [...impRoles, ...crewRoles].sort(() => Math.random() - 0.5);
+  const shuffledPlayers = [...list].sort(() => Math.random() - 0.5);
   const taskIds = TASK_STATIONS.map((t) => t.id);
 
-  list.forEach((p, idx) => {
+  shuffledPlayers.forEach((p, idx) => {
     const angle = (idx / list.length) * Math.PI * 2;
     const pickedTasks = [...taskIds]
       .sort(() => Math.random() - 0.5)
       .slice(0, 4);
+    const assignedRole = roleDeck[idx] ?? 'crewmate';
 
-    p.role = impIds.has(p.id) ? 'impostor' : 'crewmate';
+    p.role = assignedRole;
     p.alive = true;
     p.x = Math.cos(angle) * 4.4;
     p.z = Math.sin(angle) * 4.4;
@@ -242,7 +280,11 @@ function startMatch(room: ServerRoom) {
     p.currentRoomName = 'Cafeteria';
     p.inVent = false;
     p.currentVentId = null;
-    p.killCooldown = p.role === 'impostor' ? 12 : 0;
+    p.killCooldown = isImpostorRole(assignedRole) || assignedRole === 'sheriff' ? 12 : 0;
+    p.abilityCooldown = assignedRole === 'medic' || assignedRole === 'shapeshifter' ? 10 : 0;
+    p.shielded = false;
+    p.disguisedAs = null;
+    p.disguiseTimer = 0;
     p.assignedTaskIds = pickedTasks;
     p.completedTaskIds = [];
   });
@@ -280,6 +322,8 @@ function startMeeting(
     p.rotationY = Math.atan2(-p.x, -p.z);
     p.inVent = false;
     p.currentVentId = null;
+    p.disguisedAs = null;
+    p.disguiseTimer = 0;
     p.currentRoomName = 'Cafeteria';
   });
 
@@ -353,9 +397,7 @@ function tallyMeetingVotes(room: ServerRoom) {
         senderName: 'Station AI',
         senderColor: '#f59e0b',
         isSystem: true,
-        text: `${targetPlayer.name} was ejected (${
-          targetPlayer.role === 'impostor' ? 'Impostor' : 'Crewmate'
-        }).`,
+        text: `${targetPlayer.name} was ejected (${ROLE_META[targetPlayer.role].name}).`,
       });
     }
   } else {
@@ -377,7 +419,7 @@ function finishMeeting(room: ServerRoom) {
   room.phase = 'playing';
   room.emergencyCooldown = 12;
   for (const p of room.players.values()) {
-    if (p.role === 'impostor') {
+    if (isImpostorRole(p.role) || p.role === 'sheriff') {
       p.killCooldown = Math.max(p.killCooldown, 10);
     }
   }
@@ -417,7 +459,32 @@ function leaveCurrentRoom(ws: WebSocket) {
   }
 }
 
-// 10Hz server-authoritative game loop (timers, sabotages, meeting countdown)
+function getLocalNetworkUrls(): { iface: string; ip: string; url: string; isHotspot: boolean }[] {
+  const nets = os.networkInterfaces();
+  const out: { iface: string; ip: string; url: string; isHotspot: boolean }[] = [];
+  for (const [iface, entries] of Object.entries(nets)) {
+    if (!entries) continue;
+    for (const info of entries) {
+      if (info.family === 'IPv4' && !info.internal) {
+        const isHotspot =
+          info.address.startsWith('192.168.43.') ||
+          info.address.startsWith('192.168.137.') ||
+          info.address.startsWith('172.20.10.') ||
+          /ap|wlan|wi-fi|hotspot/i.test(iface);
+        out.push({
+          iface,
+          ip: info.address,
+          url: `http://${info.address}:${PORT}`,
+          isHotspot,
+        });
+      }
+    }
+  }
+  out.sort((a, b) => Number(b.isHotspot) - Number(a.isHotspot));
+  return out;
+}
+
+// 10Hz server-authoritative game loop (timers, sabotages, meeting countdown, disguises)
 setInterval(() => {
   const dt = 0.1;
   for (const room of rooms.values()) {
@@ -426,8 +493,17 @@ setInterval(() => {
       room.sabotageCooldown = Math.max(0, room.sabotageCooldown - dt);
 
       for (const p of room.players.values()) {
-        if (p.role === 'impostor' && p.alive && !p.inVent) {
+        if ((isImpostorRole(p.role) || p.role === 'sheriff') && p.alive && !p.inVent) {
           p.killCooldown = Math.max(0, p.killCooldown - dt);
+        }
+        if ((p.role === 'medic' || p.role === 'shapeshifter') && p.alive && !p.inVent) {
+          p.abilityCooldown = Math.max(0, p.abilityCooldown - dt);
+        }
+        if (p.disguisedAs && typeof p.disguiseTimer === 'number') {
+          p.disguiseTimer = Math.max(0, p.disguiseTimer - dt);
+          if (p.disguiseTimer <= 0) {
+            p.disguisedAs = null;
+          }
         }
       }
 
@@ -469,9 +545,20 @@ setInterval(() => {
 async function startServer() {
   const app = express();
   app.use(express.json());
+  app.use((_req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size, timestamp: Date.now() });
+  });
+
+  app.get('/api/network-info', (_req, res) => {
+    res.json({
+      port: PORT,
+      addresses: getLocalNetworkUrls(),
+    });
   });
 
   if (process.env.NODE_ENV === 'production') {
@@ -523,6 +610,7 @@ async function startServer() {
           colorId: sanitizeColorId(payload.colorId),
           hatId: sanitizeHatId(payload.hatId),
           outfitId: sanitizeOutfitId(payload.outfitId),
+          petId: sanitizePetId(payload.petId),
           role: 'crewmate',
           alive: true,
           x: 0,
@@ -533,6 +621,10 @@ async function startServer() {
           inVent: false,
           currentVentId: null,
           killCooldown: 0,
+          abilityCooldown: 0,
+          shielded: false,
+          disguisedAs: null,
+          disguiseTimer: 0,
           assignedTaskIds: [],
           completedTaskIds: [],
         };
@@ -542,6 +634,12 @@ async function startServer() {
           hostId: playerId,
           phase: 'lobby',
           impostorCount: 1,
+          enabledRoles: {
+            sheriff: true,
+            engineer: true,
+            medic: true,
+            shapeshifter: true,
+          },
           players: new Map([[playerId, player]]),
           bodies: [],
           sabotage: { type: null, timer: 0, fixedByPlayer: false },
@@ -587,6 +685,7 @@ async function startServer() {
           colorId: sanitizeColorId(payload.colorId),
           hatId: sanitizeHatId(payload.hatId),
           outfitId: sanitizeOutfitId(payload.outfitId),
+          petId: sanitizePetId(payload.petId),
           role: 'crewmate',
           alive: true,
           x: 0,
@@ -597,6 +696,10 @@ async function startServer() {
           inVent: false,
           currentVentId: null,
           killCooldown: 0,
+          abilityCooldown: 0,
+          shielded: false,
+          disguisedAs: null,
+          disguiseTimer: 0,
           assignedTaskIds: [],
           completedTaskIds: [],
         };
@@ -629,6 +732,7 @@ async function startServer() {
         if (payload.colorId !== undefined) player.colorId = sanitizeColorId(payload.colorId);
         if (payload.hatId !== undefined) player.hatId = sanitizeHatId(payload.hatId);
         if (payload.outfitId !== undefined) player.outfitId = sanitizeOutfitId(payload.outfitId);
+        if (payload.petId !== undefined) player.petId = sanitizePetId(payload.petId);
         broadcastRoomState(room);
         if (room.phase !== 'lobby') {
           broadcastWorldSnapshot(room);
@@ -641,8 +745,18 @@ async function startServer() {
         const count = Number(payload.impostorCount);
         if (count === 1 || count === 2) {
           room.impostorCount = count;
-          broadcastRoomState(room);
         }
+        if (payload.enabledRoles && typeof payload.enabledRoles === 'object') {
+          const er = payload.enabledRoles as Partial<EnabledRolesConfig>;
+          room.enabledRoles = {
+            sheriff: er.sheriff !== undefined ? Boolean(er.sheriff) : room.enabledRoles.sheriff,
+            engineer: er.engineer !== undefined ? Boolean(er.engineer) : room.enabledRoles.engineer,
+            medic: er.medic !== undefined ? Boolean(er.medic) : room.enabledRoles.medic,
+            shapeshifter:
+              er.shapeshifter !== undefined ? Boolean(er.shapeshifter) : room.enabledRoles.shapeshifter,
+          };
+        }
+        broadcastRoomState(room);
         return;
       }
 
@@ -687,6 +801,7 @@ async function startServer() {
       if (type === 'mp:complete_task' && room.phase === 'playing') {
         const taskId = String(payload.taskId || '');
         if (
+          isCrewRole(player.role) &&
           player.assignedTaskIds.includes(taskId) &&
           !player.completedTaskIds.includes(taskId)
         ) {
@@ -697,20 +812,92 @@ async function startServer() {
         return;
       }
 
+      if (type === 'mp:ability' && room.phase === 'playing') {
+        if (!player.alive || player.inVent || player.abilityCooldown > 0) return;
+        const targetId = String(payload.targetId || '');
+        const target = room.players.get(targetId);
+        if (!target || !target.alive || target.id === player.id) return;
+
+        if (player.role === 'medic' && !target.shielded) {
+          const dist = Math.hypot(player.x - target.x, player.z - target.z);
+          if (dist <= 4.5) {
+            target.shielded = true;
+            player.abilityCooldown = 22;
+            broadcastWorldSnapshot(room);
+          }
+        } else if (player.role === 'shapeshifter' && isCrewRole(target.role)) {
+          player.disguisedAs = {
+            actorId: target.id,
+            name: target.name,
+            colorId: target.colorId,
+            hatId: target.hatId,
+            outfitId: target.outfitId,
+          };
+          player.disguiseTimer = 14;
+          player.abilityCooldown = 26;
+          broadcastWorldSnapshot(room);
+        }
+        return;
+      }
+
       if (type === 'mp:kill' && room.phase === 'playing') {
-        if (!player.alive || player.role !== 'impostor' || player.killCooldown > 0 || player.inVent) {
+        const isImp = isImpostorRole(player.role);
+        const isSheriff = player.role === 'sheriff';
+        if (!player.alive || (!isImp && !isSheriff) || player.killCooldown > 0 || player.inVent) {
           return;
         }
         const targetId = String(payload.targetId || '');
         const target = room.players.get(targetId);
-        if (!target || !target.alive || target.role !== 'crewmate' || target.inVent) return;
+        if (!target || !target.alive || target.inVent || target.id === player.id) return;
+        if (isImp && isImpostorRole(target.role)) return;
+
         const dist = Math.hypot(player.x - target.x, player.z - target.z);
         if (dist > 4.2) return;
+
+        // Sheriff misfire on innocent crewmate eliminates Sheriff!
+        if (isSheriff && isCrewRole(target.role)) {
+          player.alive = false;
+          player.killCooldown = 22;
+          const pSuit = SUIT_COLORS.find((c) => c.id === player.colorId) ?? SUIT_COLORS[0];
+          room.bodies.push({
+            id: `body_${player.id}_${Date.now()}`,
+            victimId: player.id,
+            victimName: player.name,
+            color: pSuit,
+            x: player.x,
+            z: player.z,
+            rotationY: player.rotationY,
+            roomName: player.currentRoomName,
+            reported: false,
+          });
+          broadcastEvent(room, 'mp:killed', {
+            victimId: player.id,
+            killerId: target.id,
+            shieldBlocked: false,
+          });
+          if (!checkWinConditions(room)) {
+            broadcastWorldSnapshot(room);
+          }
+          return;
+        }
+
+        // Check Medic Shield on victim
+        if (isImp && target.shielded) {
+          target.shielded = false;
+          player.killCooldown = 12;
+          broadcastEvent(room, 'mp:killed', {
+            victimId: target.id,
+            killerId: player.id,
+            shieldBlocked: true,
+          });
+          broadcastWorldSnapshot(room);
+          return;
+        }
 
         target.alive = false;
         player.x = target.x;
         player.z = target.z;
-        player.killCooldown = 20;
+        player.killCooldown = isSheriff ? 22 : 20;
 
         const targetSuit = SUIT_COLORS.find((c) => c.id === target.colorId) ?? SUIT_COLORS[0];
         const body: DeadBody = {
@@ -725,7 +912,11 @@ async function startServer() {
           reported: false,
         };
         room.bodies.push(body);
-        broadcastEvent(room, 'mp:killed', { victimId: target.id, killerId: player.id });
+        broadcastEvent(room, 'mp:killed', {
+          victimId: target.id,
+          killerId: player.id,
+          shieldBlocked: false,
+        });
         if (!checkWinConditions(room)) {
           broadcastWorldSnapshot(room);
         }
@@ -733,7 +924,7 @@ async function startServer() {
       }
 
       if (type === 'mp:vent' && room.phase === 'playing') {
-        if (!player.alive || player.role !== 'impostor') return;
+        if (!player.alive || (!isImpostorRole(player.role) && player.role !== 'engineer')) return;
         player.inVent = Boolean(payload.inVent);
         player.currentVentId = payload.ventId ? String(payload.ventId) : null;
         if (Number.isFinite(Number(payload.x)) && Number.isFinite(Number(payload.z))) {
@@ -745,8 +936,11 @@ async function startServer() {
       }
 
       if (type === 'mp:sabotage' && room.phase === 'playing') {
-        if (player.role !== 'impostor' || room.sabotage.type || room.sabotageCooldown > 0) return;
-        const sType = payload.type === 'lights' || payload.type === 'reactor' ? (payload.type as SabotageType) : null;
+        if (!isImpostorRole(player.role) || room.sabotage.type || room.sabotageCooldown > 0) return;
+        const sType =
+          payload.type === 'lights' || payload.type === 'reactor'
+            ? (payload.type as SabotageType)
+            : null;
         if (!sType) return;
         room.sabotage = {
           type: sType,

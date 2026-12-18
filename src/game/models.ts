@@ -9,7 +9,7 @@ import {
   WARDROBE_POS,
 } from './mapData';
 import { ProceduralTextures } from './textures';
-import { HatId, OutfitId, SuitColor } from './types';
+import { HatId, OutfitId, PetId, SuitColor } from './types';
 
 export interface CrewmateRig {
   group: THREE.Group;
@@ -21,9 +21,99 @@ export interface CrewmateRig {
   shadowMesh: THREE.Mesh;
   hatSlot: THREE.Group;
   outfitSlot: THREE.Group;
+  petSlot: THREE.Group;
+  shieldMesh: THREE.Mesh;
   suitMat: THREE.MeshStandardMaterial;
   packMat: THREE.MeshStandardMaterial;
   visorMat: THREE.MeshPhysicalMaterial;
+}
+
+export function buildPetMesh(petId: PetId, suit: SuitColor): THREE.Group {
+  const pet = new THREE.Group();
+  if (petId === 'none') return pet;
+
+  const dark = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.7 });
+  const visor = new THREE.MeshStandardMaterial({ color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 0.45, roughness: 0.12 });
+
+  if (petId === 'minicrew') {
+    const mMat = new THREE.MeshStandardMaterial({ color: suit.num, roughness: 0.42, metalness: 0.08 });
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.22, 6, 12), mMat);
+    body.position.y = 0.28;
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.1), visor);
+    glass.position.set(0, 0.35, 0.15);
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.12), mMat);
+    pack.position.set(0, 0.28, -0.16);
+    pet.add(body, glass, pack);
+  } else if (petId === 'drone') {
+    const shell = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.25, metalness: 0.85 });
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.20, 14, 12), shell);
+    core.position.y = 0.75;
+    const eye = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.06, 12), visor);
+    eye.rotation.x = Math.PI / 2;
+    eye.position.set(0, 0.75, 0.19);
+    const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.12), dark);
+    wingL.position.set(-0.24, 0.78, 0);
+    const wingR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.12), dark);
+    wingR.position.set(0.24, 0.78, 0);
+    pet.add(core, eye, wingL, wingR);
+  } else if (petId === 'dog') {
+    const fur = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.65, metalness: 0.1 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.42), fur);
+    body.position.y = 0.24;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.24), fur);
+    head.position.set(0, 0.39, 0.18);
+    const gog = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.06), visor);
+    gog.position.set(0, 0.42, 0.29);
+    const earL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.08), dark);
+    earL.position.set(-0.12, 0.48, 0.15);
+    const earR = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.08), dark);
+    earR.position.set(0.12, 0.48, 0.15);
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.18, 6), fur);
+    tail.rotation.x = -0.7;
+    tail.position.set(0, 0.34, -0.24);
+    pet.add(body, head, gog, earL, earR, tail);
+  } else if (petId === 'cat') {
+    const coat = new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.55, metalness: 0.15 });
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.22, 6, 12), coat);
+    body.rotation.x = Math.PI / 2;
+    body.position.y = 0.22;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), coat);
+    head.position.set(0, 0.36, 0.18);
+    const earL = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.12, 4), dark);
+    earL.position.set(-0.09, 0.52, 0.18);
+    const earR = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.12, 4), dark);
+    earR.position.set(0.09, 0.52, 0.18);
+    const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.05), visor);
+    eyes.position.set(0, 0.37, 0.31);
+    pet.add(body, head, earL, earR, eyes);
+  } else if (petId === 'crab') {
+    const redShell = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.32, metalness: 0.55 });
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 0.16, 12), redShell);
+    dome.position.y = 0.20;
+    const clawL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), redShell);
+    clawL.position.set(-0.26, 0.24, 0.16);
+    const clawR = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), redShell);
+    clawR.position.set(0.26, 0.24, 0.16);
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.06), visor);
+    eye.position.set(0, 0.24, 0.22);
+    pet.add(dome, clawL, clawR, eye);
+  } else if (petId === 'slime') {
+    const jelly = new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x059669,
+      emissiveIntensity: 0.55,
+      roughness: 0.15,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const blob = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.65), jelly);
+    blob.position.y = 0.12;
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), visor);
+    core.position.y = 0.22;
+    pet.add(blob, core);
+  }
+
+  return pet;
 }
 
 export function buildHatMesh(hatId: HatId): THREE.Group {
@@ -193,7 +283,8 @@ export function applyRigAppearance(
   rig: CrewmateRig,
   suit: SuitColor,
   hatId: HatId,
-  outfitId: OutfitId
+  outfitId: OutfitId,
+  petId: PetId = 'none'
 ) {
   rig.suitMat.color.setHex(suit.num);
   rig.packMat.color.setHex(suit.num).multiplyScalar(0.84);
@@ -206,6 +297,9 @@ export function applyRigAppearance(
 
   rig.outfitSlot.clear();
   rig.outfitSlot.add(buildOutfitMesh(outfitId, suit));
+
+  rig.petSlot.clear();
+  rig.petSlot.add(buildPetMesh(petId, suit));
 }
 
 // Composite 7-part procedural Among-Us-inspired 3D space-suit character
@@ -350,10 +444,27 @@ export function createCrewmateMesh(
   shadowMesh.position.y = 0.015;
   group.add(shadowMesh);
 
-  // 10. Cosmetic Slots (Hats & Clothes/Outfits)
+  // 10. Cosmetic Slots (Hats, Clothes/Outfits, Companion Pet, and Medic Shield)
   const hatSlot = new THREE.Group();
   const outfitSlot = new THREE.Group();
   bodyGroup.add(hatSlot, outfitSlot);
+
+  const petSlot = new THREE.Group();
+  petSlot.position.set(-0.82, 0, -0.74);
+  group.add(petSlot);
+
+  const shieldMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.95, 20, 16),
+    new THREE.MeshBasicMaterial({
+      color: 0x10b981,
+      transparent: true,
+      opacity: 0.16,
+      wireframe: true,
+    })
+  );
+  shieldMesh.position.y = 0.95;
+  shieldMesh.visible = false;
+  group.add(shieldMesh);
 
   return {
     group,
@@ -365,10 +476,41 @@ export function createCrewmateMesh(
     shadowMesh,
     hatSlot,
     outfitSlot,
+    petSlot,
+    shieldMesh,
     suitMat,
     packMat,
     visorMat,
   };
+}
+
+export function createKillBurstMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.3, 1.35, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+    })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.08;
+  const slashA = new THREE.Mesh(
+    new THREE.BoxGeometry(1.9, 0.09, 0.12),
+    new THREE.MeshBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.95 })
+  );
+  slashA.position.y = 1.0;
+  slashA.rotation.z = 0.65;
+  const slashB = new THREE.Mesh(
+    new THREE.BoxGeometry(1.9, 0.09, 0.12),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
+  );
+  slashB.position.y = 1.0;
+  slashB.rotation.z = -0.65;
+  g.add(ring, slashA, slashB);
+  return g;
 }
 
 // Composite 5-part Dead Body with classic severed lower suit & protruding bone
@@ -849,6 +991,58 @@ export function buildStationScene(
   wardrobeGroup.add(wardrobePadRing);
 
   stationGroup.add(wardrobeGroup);
+
+  // 12. Ship Overhead Roof / Ceiling Panels, Structural Trusses & Ceiling Lights
+  // Uses FrontSide oriented downward (+PI/2) so interior camera sees the full enclosed ship ceiling,
+  // while the elevated third-person camera above y=3.75 stays unobstructed via backface culling!
+  const ceilingMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.55,
+    metalness: 0.55,
+    side: THREE.FrontSide,
+  });
+  const trussMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.38,
+    metalness: 0.72,
+  });
+  const ceilingLightMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    emissive: 0xbae6fd,
+    emissiveIntensity: 0.95,
+    roughness: 0.15,
+    side: THREE.FrontSide,
+  });
+
+  for (const zone of ROOM_ZONES) {
+    const w = zone.maxX - zone.minX;
+    const d = zone.maxZ - zone.minZ;
+    const cx = (zone.minX + zone.maxX) / 2;
+    const cz = (zone.minZ + zone.maxZ) / 2;
+
+    const roofPlate = new THREE.Mesh(new THREE.PlaneGeometry(w, d), ceilingMat);
+    roofPlate.rotation.x = Math.PI / 2; // normal points downward (-Y)
+    roofPlate.position.set(cx, 3.74, cz);
+    stationGroup.add(roofPlate);
+
+    if (!zone.isHallway) {
+      // Recessed glowing ceiling light fixture visible from inside room
+      const lightPanel = new THREE.Mesh(
+        new THREE.PlaneGeometry(Math.min(3.4, w * 0.32), Math.min(1.4, d * 0.2)),
+        ceilingLightMat
+      );
+      lightPanel.rotation.x = Math.PI / 2;
+      lightPanel.position.set(cx, 3.71, cz);
+      stationGroup.add(lightPanel);
+
+      // Perimeter architectural ceiling beam along wall tops (leaves center clear for camera)
+      const beamN = new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, 0.45), trussMat);
+      beamN.position.set(cx, 3.62, zone.minZ + 0.25);
+      const beamS = new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, 0.45), trussMat);
+      beamS.position.set(cx, 3.62, zone.maxZ - 0.25);
+      stationGroup.add(beamN, beamS);
+    }
+  }
 
   return {
     stationGroup,

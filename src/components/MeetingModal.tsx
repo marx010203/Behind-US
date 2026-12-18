@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Send, SkipForward, Check } from 'lucide-react';
 import { computeAiVotes } from '../game/ai';
 import { soundEngine } from '../game/audio';
-import { CrewActor, MeetingState } from '../game/types';
+import { CrewActor, MeetingState, ROLE_META, isImpostorRole } from '../game/types';
 
 interface MeetingModalProps {
   meeting: MeetingState;
@@ -201,14 +201,14 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                       {ejectedActor.name} was{' '}
                       <span
                         className={
-                          ejectedActor.role === 'impostor'
+                          isImpostorRole(ejectedActor.role)
                             ? 'font-bold text-rose-400'
                             : 'font-bold text-cyan-300'
                         }
                       >
-                        {ejectedActor.role === 'impostor'
-                          ? 'an Impostor'
-                          : 'a Crewmate'}
+                        {isImpostorRole(ejectedActor.role)
+                          ? `an Impostor (${ROLE_META[ejectedActor.role].name})`
+                          : `a Crewmate (${ROLE_META[ejectedActor.role].name})`}
                       </span>
                       .
                     </p>
@@ -291,7 +291,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                             </div>
                             <div className="text-[11px] text-slate-400">
                               {a.alive ? 'Alive' : 'Eliminated'}
-                              {player?.role === 'impostor' && a.role === 'impostor'
+                              {player && isImpostorRole(player.role) && isImpostorRole(a.role)
                                 ? ' · Impostor'
                                 : ''}
                             </div>

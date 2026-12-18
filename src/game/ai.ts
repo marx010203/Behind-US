@@ -16,6 +16,8 @@ import {
   MeetingState,
   SabotageState,
   SabotageType,
+  isCrewRole,
+  isImpostorRole,
 } from './types';
 
 export interface AiCallbacks {
@@ -24,6 +26,8 @@ export interface AiCallbacks {
   onTriggerSabotage: (type: Exclude<SabotageType, null>) => void;
   onFixSabotage: (fixer: CrewActor) => void;
   onBotTaskDone: (bot: CrewActor, taskId: string) => void;
+  onBotShield?: (medic: CrewActor, target: CrewActor) => void;
+  onBotDisguise?: (shifter: CrewActor, target: CrewActor) => void;
 }
 
 function pickRandom<T>(arr: T[]): T {
@@ -33,16 +37,22 @@ function pickRandom<T>(arr: T[]): T {
 export function assignNextBotGoal(bot: CrewActor, sabotage: SabotageState) {
   const startWp = findNearestWaypoint(bot.x, bot.z);
 
-  // If reactor sabotage is active and bot is crewmate, 55% chance to rush to Reactor
-  if (sabotage.type === 'reactor' && bot.role === 'crewmate' && Math.random() < 0.6) {
+  if (sabotage.type === 'reactor' && isCrewRole(bot.role) && Math.random() < 0.65) {
     const goalWp = WAYPOINT_MAP['reactor_s'] || startWp;
     bot.path = computeWaypointPath(startWp.id, goalWp.id);
     bot.targetWaypointId = bot.path.shift() ?? null;
     return;
   }
 
+  if (sabotage.type === 'lights' && isCrewRole(bot.role) && Math.random() < 0.55) {
+    const goalWp = WAYPOINT_MAP['electrical'] || startWp;
+    bot.path = computeWaypointPath(startWp.id, goalWp.id);
+    bot.targetWaypointId = bot.path.shift() ?? null;
+    return;
+  }
+
   // Crewmates prioritize remaining tasks
-  if (bot.role === 'crewmate') {
+  if (isCrewRole(bot.role)) {
     const remaining = bot.assignedTaskIds.filter((id) => !bot.completedTaskIds.includes(id));
     if (remaining.length > 0) {
       const taskId = pickRandom(remaining);
@@ -56,7 +66,7 @@ export function assignNextBotGoal(bot: CrewActor, sabotage: SabotageState) {
     }
   }
 
-  // Otherwise patrol / fake tasks at random station waypoints
+  // Patrol / fake tasks at random station waypoints
   const randomWp = pickRandom(WAYPOINTS);
   bot.path = computeWaypointPath(startWp.id, randomWp.id);
   bot.targetWaypointId = bot.path.shift() ?? null;
@@ -79,20 +89,25 @@ export function updateAiBots(
     if (bot.killCooldown > 0) {
       bot.killCooldown = Math.max(0, bot.killCooldown - dt);
     }
+    if (bot.abilityCooldown > 0) {
+      bot.abilityCooldown = Math.max(0, bot.abilityCooldown - dt);
+    }
 
-    // Record sightings of nearby actors
+    // Record sightings of nearby actors (respects shapeshifter disguise name!)
     for (const other of aliveActors) {
       if (other.id === bot.id) continue;
       const dist = Math.hypot(other.x - bot.x, other.z - bot.z);
       if (dist < 11.5 && hasLineOfSight(bot.x, bot.z, other.x, other.z)) {
+        const seenName = other.disguisedAs?.name ?? other.name;
         const existing = bot.sightings.find((s) => s.actorId === other.id);
         if (existing) {
+          existing.actorName = seenName;
           existing.roomName = other.currentRoomName;
           existing.timestamp = elapsedTime;
         } else {
           bot.sightings.push({
             actorId: other.id,
-            actorName: other.name,
+            actorName: seenName,
             roomName: other.currentRoomName,
             timestamp: elapsedTime,
           });
@@ -101,8 +116,8 @@ export function updateAiBots(
       }
     }
 
-    // Check for dead bodies in line of sight (Crewmates report!)
-    if (bot.role === 'crewmate') {
+    // Crew-faction bots report dead bodies in line of sight
+    if (isCrewRole(bot.role)) {
       for (const body of bodies) {
         if (body.reported) continue;
         const d = Math.hypot(body.x - bot.x, body.z - bot.z);
@@ -113,36 +128,75 @@ export function updateAiBots(
       }
     }
 
-    // AI Impostor combat & sabotage logic
-    if (bot.role === 'impostor') {
-      // Trigger sabotage occasionally when cooldown is ready
+    // Sheriff Bot: shoots confirmed killer if spotted in range
+    if (bot.role === 'sheriff' && bot.killCooldown <= 0 && bot.sawKillById) {
+      const suspect = aliveActors.find((a) => a.id === bot.sawKillById);
+      if (suspect && Math.hypot(suspect.x - bot.x, suspect.z - bot.z) < 3.0) {
+        callbacks.onKill(bot, suspect);
+        bot.killCooldown = 18;
+        return;
+      }
+    }
+
+    // Medic Bot: shields an unshielded nearby crewmate
+    if (bot.role === 'medic' && bot.abilityCooldown <= 0) {
+      const ally = aliveActors.find(
+        (a) => a.id !== bot.id && !a.shielded && Math.hypot(a.x - bot.x, a.z - bot.z) < 3.0
+      );
+      if (ally && callbacks.onBotShield) {
+        callbacks.onBotShield(bot, ally);
+        bot.abilityCooldown = 22;
+      }
+    }
+
+    // Engineer Bot: occasionally uses vents to travel quickly
+    if (bot.role === 'engineer' && Math.random() < dt * 0.04) {
+      const nearVent = VENTS.find((v) => Math.hypot(v.x - bot.x, v.z - bot.z) < 2.4);
+      if (nearVent && nearVent.links.length > 0) {
+        const destVent = VENTS.find((v) => v.id === pickRandom(nearVent.links));
+        if (destVent) {
+          bot.x = destVent.x;
+          bot.z = destVent.z;
+          bot.path = [];
+          bot.targetWaypointId = null;
+        }
+      }
+    }
+
+    // Impostor / Shapeshifter AI logic
+    if (isImpostorRole(bot.role)) {
+      // Shapeshifter disguises occasionally before hunting
+      if (bot.role === 'shapeshifter' && bot.abilityCooldown <= 0 && !bot.disguisedAs && Math.random() < dt * 0.06) {
+        const sampleCrew = aliveActors.filter((a) => isCrewRole(a.role));
+        if (sampleCrew.length > 0 && callbacks.onBotDisguise) {
+          callbacks.onBotDisguise(bot, pickRandom(sampleCrew));
+          bot.abilityCooldown = 25;
+        }
+      }
+
       if (!sabotage.type && sabotageCooldown <= 0 && Math.random() < dt * 0.08) {
         callbacks.onTriggerSabotage(Math.random() < 0.55 ? 'lights' : 'reactor');
       }
 
-      // Look for an isolated victim
       if (bot.killCooldown <= 0) {
         for (const target of aliveActors) {
-          if (target.id === bot.id || target.role === 'impostor') continue;
+          if (target.id === bot.id || isImpostorRole(target.role)) continue;
           const distToTarget = Math.hypot(target.x - bot.x, target.z - bot.z);
-          if (distToTarget < 2.6 && hasLineOfSight(bot.x, bot.z, target.x, target.z)) {
-            // Check if a 3rd crewmate has clear line-of-sight
+          if (distToTarget < 2.7 && hasLineOfSight(bot.x, bot.z, target.x, target.z)) {
             const witnesses = aliveActors.filter((w) => {
-              if (w.id === bot.id || w.id === target.id || w.role === 'impostor') return false;
+              if (w.id === bot.id || w.id === target.id || isImpostorRole(w.role)) return false;
               const wd = Math.hypot(w.x - bot.x, w.z - bot.z);
               return wd < 11.5 && hasLineOfSight(w.x, w.z, bot.x, bot.z);
             });
 
             if (witnesses.length === 0 || (sabotage.type === 'lights' && Math.random() < 0.6)) {
-              // Check if any witness saw the kill happen (e.g. during lights off edge case)
               for (const w of witnesses) {
-                w.sawKillById = bot.id;
+                w.sawKillById = bot.disguisedAs?.actorId ?? bot.id;
                 w.sawKillRoom = bot.currentRoomName;
               }
               callbacks.onKill(bot, target);
               bot.killCooldown = 20;
 
-              // Escape toward nearest vent or corridor
               const nearVent = VENTS.find((v) => Math.hypot(v.x - bot.x, v.z - bot.z) < 6);
               if (nearVent && nearVent.links.length > 0 && Math.random() < 0.6) {
                 const destVent = VENTS.find((v) => v.id === pickRandom(nearVent.links));
@@ -164,8 +218,7 @@ export function updateAiBots(
     if (bot.pauseTimer > 0) {
       bot.pauseTimer -= dt;
       if (bot.pauseTimer <= 0) {
-        // Complete a nearby task if crewmate
-        if (bot.role === 'crewmate') {
+        if (isCrewRole(bot.role)) {
           const nearTask = TASK_STATIONS.find(
             (t) =>
               bot.assignedTaskIds.includes(t.id) &&
@@ -177,8 +230,10 @@ export function updateAiBots(
             callbacks.onBotTaskDone(bot, nearTask.id);
           }
         }
-        // Fix reactor sabotage if bot reached reactor
         if (sabotage.type === 'reactor' && bot.currentRoom === 'reactor') {
+          callbacks.onFixSabotage(bot);
+        }
+        if (sabotage.type === 'lights' && bot.currentRoom === 'electrical') {
           callbacks.onFixSabotage(bot);
         }
         assignNextBotGoal(bot, sabotage);
@@ -203,7 +258,7 @@ export function updateAiBots(
         bot.targetWaypointId = bot.path.shift() ?? null;
       } else {
         bot.targetWaypointId = null;
-        bot.pauseTimer = 2.2 + Math.random() * 2.5;
+        bot.pauseTimer = 2.0 + Math.random() * 2.2;
       }
     } else {
       const step = Math.min(dist, bot.speed * dt);
@@ -244,20 +299,19 @@ export function generateAiMeetingChat(
           senderId: bot.id,
           senderName: bot.name,
           senderColor: bot.color.hex,
-          text: `I witnessed ${killer.name} eliminate someone in ${bot.sawKillRoom ?? 'the station'}! Vote ${killer.name}!`,
+          text: `I saw ${killer.name} eliminate someone in ${bot.sawKillRoom ?? 'the station'}! Vote ${killer.name}!`,
         });
       }
     }
   }
 
-  // Sighting clues & alibis (limit 4 bots so chat stays readable)
   const shuffled = [...aliveBots].sort(() => Math.random() - 0.5).slice(0, 4);
   for (const bot of shuffled) {
     if (bot.sawKillById) continue;
 
-    if (bot.role === 'impostor') {
+    if (isImpostorRole(bot.role)) {
       const fakeRooms = ['MedBay', 'Navigation', 'Storage', 'O2 Life Support'];
-      const crewTargets = actors.filter((a) => a.alive && a.role === 'crewmate');
+      const crewTargets = actors.filter((a) => a.alive && isCrewRole(a.role));
       const scapegoat = crewTargets.length > 0 ? pickRandom(crewTargets) : null;
       const lines = [
         `I was doing tasks in ${pickRandom(fakeRooms)}. Where was everybody?`,
@@ -281,7 +335,7 @@ export function generateAiMeetingChat(
           senderId: bot.id,
           senderName: bot.name,
           senderColor: bot.color.hex,
-          text: `I crossed paths with ${recent.actorName} in ${recent.roomName}. I was working in ${bot.currentRoomName}.`,
+          text: `I saw ${recent.actorName} in ${recent.roomName}. I was working in ${bot.currentRoomName}.`,
         });
       } else {
         messages.push({
@@ -291,7 +345,7 @@ export function generateAiMeetingChat(
           senderColor: bot.color.hex,
           text:
             meeting.reason === 'body'
-              ? `Found in ${meeting.victimName ? `${meeting.victimName}'s sector` : 'the deck'}? I was near ${bot.currentRoomName}.`
+              ? `Found near ${meeting.victimName ? `${meeting.victimName}'s sector` : 'the deck'}? I was in ${bot.currentRoomName}.`
               : `No suspicious activity near ${bot.currentRoomName} from my side.`,
         });
       }
@@ -309,15 +363,14 @@ export function computeAiVotes(
   const alive = actors.filter((a) => a.alive);
   const aliveBots = alive.filter((a) => !a.isPlayer);
 
-  // Check if any bot has hard witness proof
   const witnessBot = aliveBots.find((b) => b.sawKillById);
   const accusedId = witnessBot?.sawKillById ?? null;
 
   for (const bot of aliveBots) {
     if (votes[bot.id]) continue;
 
-    if (bot.role === 'impostor') {
-      const crew = alive.filter((a) => a.role === 'crewmate');
+    if (isImpostorRole(bot.role)) {
+      const crew = alive.filter((a) => isCrewRole(a.role));
       if (crew.length > 0 && Math.random() < 0.72) {
         votes[bot.id] = pickRandom(crew).id;
       } else {
@@ -325,7 +378,7 @@ export function computeAiVotes(
       }
     } else if (accusedId && alive.some((a) => a.id === accusedId) && Math.random() < 0.85) {
       votes[bot.id] = accusedId;
-    } else if (Math.random() < 0.55) {
+    } else if (Math.random() < 0.58) {
       votes[bot.id] = 'skip';
     } else {
       const candidates = alive.filter((a) => a.id !== bot.id);

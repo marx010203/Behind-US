@@ -5,13 +5,17 @@ import {
   LogOut,
   Settings,
   Shirt,
+  Sparkles,
   User,
   Users,
 } from 'lucide-react';
+import { getLevelProgress } from '../game/profile';
+import { PlayerProfile } from '../game/types';
 import { DeltaDiff, formatBytes } from './UpdateModal';
 
 interface MainMenuScreenProps {
   playerName: string;
+  profile: PlayerProfile;
   availableUpdate?: DeltaDiff | null;
   onSingleplayer: () => void;
   onMultiplayer: () => void;
@@ -23,6 +27,7 @@ interface MainMenuScreenProps {
 
 export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
   playerName,
+  profile,
   availableUpdate,
   onSingleplayer,
   onMultiplayer,
@@ -36,6 +41,7 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
     ? availableUpdate.added.length + availableUpdate.modified.length
     : 0;
   const isDesktop = Boolean(window.orbitUpdater?.isDesktop);
+  const levelInfo = getLevelProgress(profile.exp);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-6 md:p-10">
@@ -50,28 +56,49 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
           </p>
         </div>
 
-        {isDesktop && (
-          <button
-            type="button"
-            onClick={onOpenUpdates}
-            className={`pointer-events-auto flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              hasUpdate
-                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30 shadow-lg'
-                : 'border-slate-700 bg-[#0b111e]/95 text-slate-200 hover:border-slate-500'
-            }`}
-          >
-            {hasUpdate ? (
-              <Download className="h-4 w-4 text-emerald-400" />
-            ) : (
-              <FolderSync className="h-4 w-4 text-cyan-400" />
-            )}
-            <span>
-              {hasUpdate && availableUpdate
-                ? `Update Available · ${changedCount} file${changedCount === 1 ? '' : 's'} (${formatBytes(availableUpdate.downloadBytes)})`
-                : 'Updates'}
-            </span>
-          </button>
-        )}
+        <div className="flex items-center gap-2.5">
+          {/* Level & EXP Card */}
+          <div className="pointer-events-auto rounded-lg border border-slate-800 bg-[#0b111e]/95 px-3.5 py-2 shadow-lg min-w-[168px]">
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="flex items-center gap-1 font-bold text-amber-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Lv.{levelInfo.level}</span>
+              </span>
+              <span className="font-mono-num text-[11px] text-slate-400">
+                {levelInfo.currentLevelExp}/{levelInfo.neededForNext} XP
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full bg-amber-400 transition-all"
+                style={{ width: `${levelInfo.pct}%` }}
+              />
+            </div>
+          </div>
+
+          {isDesktop && (
+            <button
+              type="button"
+              onClick={onOpenUpdates}
+              className={`pointer-events-auto flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                hasUpdate
+                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30 shadow-lg'
+                  : 'border-slate-700 bg-[#0b111e]/95 text-slate-200 hover:border-slate-500'
+              }`}
+            >
+              {hasUpdate ? (
+                <Download className="h-4 w-4 text-emerald-400" />
+              ) : (
+                <FolderSync className="h-4 w-4 text-cyan-400" />
+              )}
+              <span>
+                {hasUpdate && availableUpdate
+                  ? `Update Available · ${changedCount} file${changedCount === 1 ? '' : 's'} (${formatBytes(availableUpdate.downloadBytes)})`
+                  : 'Updates'}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Left-docked Main Menu Panel leaving 3D Crewmate & Cafeteria clear */}
@@ -81,7 +108,7 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
             Main Menu
           </h2>
           <p className="text-xs text-slate-400">
-            Choose solo bots or online rooms with friends
+            Solo bots, Hotspot LAN, or online rooms · {profile.wins} Wins · {profile.tasksCompleted} Tasks
           </p>
         </div>
 
@@ -96,7 +123,7 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
               <span>Singleplayer</span>
             </span>
             <span className="text-xs font-sans font-semibold text-slate-900">
-              Solo vs AI
+              Solo vs Smart AI
             </span>
           </button>
 
@@ -110,7 +137,7 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
               <span>Multiplayer</span>
             </span>
             <span className="text-xs font-sans font-medium text-slate-400">
-              Online Rooms
+              Online & Hotspot
             </span>
           </button>
 
@@ -121,10 +148,10 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
           >
             <span className="flex items-center gap-3">
               <Shirt className="h-4 w-4 text-amber-400" />
-              <span>Wardrobe</span>
+              <span>Wardrobe & Pets</span>
             </span>
             <span className="text-xs font-normal text-slate-400">
-              Clothes & Hats
+              Clothes, Hats & Pets
             </span>
           </button>
 
@@ -162,7 +189,7 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
         <span>Drag screen to orbit camera</span>
         <span aria-hidden="true">·</span>
-        <span>Supports PC Keyboard, Windows EXE, Web & Android APK</span>
+        <span>Map: Tab · Special Ability: Q · Interact: E</span>
       </div>
     </div>
   );

@@ -1,11 +1,19 @@
 import React from 'react';
-import { RotateCcw, ShieldCheck, Skull } from 'lucide-react';
-import { HudSnapshot, Role } from '../game/types';
+import { RotateCcw, ShieldCheck, Skull, Sparkles } from 'lucide-react';
+import { ExpRewardSummary, getLevelProgress } from '../game/profile';
+import {
+  HudSnapshot,
+  ROLE_META,
+  isCrewRole,
+  isImpostorRole,
+} from '../game/types';
 
 interface GameOverModalProps {
-  winner: Role;
+  winner: 'crewmate' | 'impostor';
   winReason: string;
   hud: HudSnapshot;
+  expReward?: ExpRewardSummary | null;
+  totalExp?: number;
   canPlayAgain?: boolean;
   backLabel?: string;
   onPlayAgain: () => void;
@@ -16,15 +24,20 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   winner,
   winReason,
   hud,
+  expReward,
+  totalExp = 0,
   canPlayAgain = true,
   backLabel = 'Lobby Setup',
   onPlayAgain,
   onBackToLobby,
 }) => {
-  const playerWon = winner === hud.playerRole;
+  const playerWon =
+    (winner === 'crewmate' && isCrewRole(hud.playerRole)) ||
+    (winner === 'impostor' && isImpostorRole(hud.playerRole));
+  const levelInfo = getLevelProgress(totalExp);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 overflow-y-auto">
       <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-[#0b111e] p-6 shadow-2xl text-center">
         <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-xl border border-slate-700 bg-slate-900">
           {winner === 'crewmate' ? (
@@ -44,37 +57,76 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         <p className="mt-1 text-sm font-semibold text-slate-200">
           {winner === 'crewmate' ? 'Crewmates Prevail' : 'Impostors Take the Station'}
         </p>
-        <p className="mt-2 text-xs text-slate-400">{winReason}</p>
+        <p className="mt-1.5 text-xs text-slate-400">{winReason}</p>
+
+        {/* Match EXP Earned Card */}
+        {expReward && (
+          <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-950/20 p-3.5 text-left">
+            <div className="flex items-center justify-between mb-2">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
+                <Sparkles className="h-4 w-4" />
+                <span>Level {levelInfo.level} · +{expReward.earnedExp} EXP Earned</span>
+              </span>
+              {expReward.leveledUp && (
+                <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
+                  LEVEL UP!
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-300 mb-2">
+              <span>Match: +{expReward.matchBonus}</span>
+              {expReward.winBonus > 0 && <span>Win: +{expReward.winBonus}</span>}
+              {expReward.taskExp > 0 && <span>Tasks: +{expReward.taskExp}</span>}
+              {expReward.killExp > 0 && <span>Eliminations: +{expReward.killExp}</span>}
+            </div>
+
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full bg-amber-400 transition-all"
+                style={{ width: `${levelInfo.pct}%` }}
+              />
+            </div>
+
+            {expReward.unlockedPets.length > 0 && (
+              <div className="mt-2 text-[11px] font-semibold text-emerald-300">
+                Unlocked New Pet: {expReward.unlockedPets.join(', ')} (equip in Wardrobe!)
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Crew Role Breakdown */}
-        <div className="mt-5 grid grid-cols-2 gap-2 text-left">
-          {hud.actorsSummary.map((a) => (
-            <div
-              key={a.id}
-              className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2"
-            >
-              <div className="flex items-center gap-2 min-w-0">
+        <div className="mt-4 grid grid-cols-2 gap-2 text-left max-h-48 overflow-y-auto thin-scroll">
+          {hud.actorsSummary.map((a) => {
+            const meta = ROLE_META[a.role];
+            return (
+              <div
+                key={a.id}
+                className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="h-3.5 w-3.5 shrink-0 rounded-sm"
+                    style={{ backgroundColor: a.color.hex }}
+                  />
+                  <span className="truncate text-xs font-semibold text-slate-200">
+                    {a.name}
+                    {a.isPlayer ? ' (You)' : ''}
+                  </span>
+                </div>
                 <span
-                  className="h-3.5 w-3.5 shrink-0 rounded-sm"
-                  style={{ backgroundColor: a.color.hex }}
-                />
-                <span className="truncate text-xs font-semibold text-slate-200">
-                  {a.name}
-                  {a.isPlayer ? ' (You)' : ''}
+                  className="text-[11px] font-semibold shrink-0"
+                  style={{ color: meta.accent }}
+                >
+                  {meta.name}
                 </span>
               </div>
-              <span
-                className={`text-[11px] font-semibold ${
-                  a.role === 'impostor' ? 'text-rose-400' : 'text-cyan-300'
-                }`}
-              >
-                {a.role === 'impostor' ? 'Impostor' : 'Crew'}
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
-        <div className="mt-6 flex gap-3">
+        <div className="mt-5 flex gap-3">
           <button
             type="button"
             onClick={onBackToLobby}
