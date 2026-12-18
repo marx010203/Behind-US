@@ -33,15 +33,25 @@ jobs:
       - name: Publish delta files to updates branch
         shell: bash
         run: |
-          cd dist-delta
+          REMOTE_URL="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          mkdir -p updates-worktree
+          cd updates-worktree
           git init
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -b updates
-          git add .
-          git commit -m "Delta update for ${{ github.sha }}"
-          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          git push -f origin updates
+          git config core.autocrlf false
+          git remote add origin "$REMOTE_URL"
+          if git fetch origin updates --depth=5; then
+            git checkout -b updates FETCH_HEAD
+            git rm -rf . || true
+          else
+            git checkout -b updates
+          fi
+          cp -r ../dist-delta/. .
+          git add -A
+          git commit -m "Delta update for ${{ github.sha }}" || echo "No file changes"
+          git push origin updates
+
 
       - name: Stamp repository into Electron updater defaults
         shell: bash

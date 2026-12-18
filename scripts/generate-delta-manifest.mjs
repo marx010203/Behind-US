@@ -59,6 +59,11 @@ fs.writeFileSync(
   JSON.stringify(manifest, null, 2)
 );
 
+// Prevent Windows CI git autocrlf from altering JS/HTML/CSS bytes & breaking SHA-256
+fs.writeFileSync(path.join(outDir, '.gitattributes'), '* -text\n');
+fs.writeFileSync(path.join(outDir, '.nojekyll'), '');
+
 console.log(
   `Generated delta manifest (${manifest.fileCount} files, ${(totalBytes / 1024).toFixed(1)} KB) at dist-delta/update-manifest.json`
 );
+

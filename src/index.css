@@ -43,3 +43,32 @@
 .thin-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.7);
 }
+
+@keyframes splashKenBurns {
+  0% {
+    transform: scale(1.06) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.0) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes splashPanelIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-splash-bg {
+  animation: splashKenBurns 4.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-splash-panel {
+  animation: splashPanelIn 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+

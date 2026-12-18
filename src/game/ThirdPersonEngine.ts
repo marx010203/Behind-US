@@ -90,6 +90,10 @@ export class ThirdPersonEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
   private isSoftwareGl: boolean;
+  private isMobileDevice: boolean;
+  private currentQuality: 'high' | 'balanced' = 'high';
+  private roomLightsEnabled = true;
+  private envTexture: THREE.Texture | null = null;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -101,6 +105,7 @@ export class ThirdPersonEngine {
 
   // Lighting refs for Sabotage dimming
   private keyLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
   private fog!: THREE.FogExp2;
 
@@ -159,6 +164,11 @@ export class ThirdPersonEngine {
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
+    this.isMobileDevice =
+      typeof window !== 'undefined' &&
+      (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+        window.matchMedia('(pointer: coarse)').matches);
+    this.currentQuality = this.isMobileDevice ? 'balanced' : 'high';
 
     this.isSoftwareGl = (() => {
       const gl = document.createElement('canvas').getContext('webgl2');
@@ -171,16 +181,16 @@ export class ThirdPersonEngine {
     })();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobileDevice,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+      this.isSoftwareGl || this.isMobileDevice ? 1 : Math.min(window.devicePixelRatio, 1.75)
     );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isMobileDevice;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const w = container.clientWidth || window.innerWidth;
@@ -194,22 +204,25 @@ export class ThirdPersonEngine {
     this.fog = new THREE.FogExp2(0x050811, 0.015);
     this.scene.fog = this.fog;
 
-    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.1, 180);
+    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.1, 160);
 
-    // Studio IBL Environment Map
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // Studio IBL Environment Map (skip heavy PMREM cost on mobile/software GL)
+    if (!this.isSoftwareGl && !this.isMobileDevice) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environment = this.envTexture;
+      pmrem.dispose();
+    }
 
     // Warm/Cool 3-Point Rig
-    this.hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x1e293b, 0.72);
+    this.hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x1e293b, this.isMobileDevice ? 1.02 : 0.72);
     this.scene.add(this.hemiLight);
 
     this.keyLight = new THREE.DirectionalLight(0xfff1e0, 1.35);
     this.keyLight.position.set(16, 28, 14);
-    this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.width = 2048;
-    this.keyLight.shadow.mapSize.height = 2048;
+    this.keyLight.castShadow = !this.isSoftwareGl && !this.isMobileDevice;
+    this.keyLight.shadow.mapSize.width = 1024;
+    this.keyLight.shadow.mapSize.height = 1024;
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 85;
     const d = 38;
@@ -221,13 +234,13 @@ export class ThirdPersonEngine {
     this.keyLight.shadow.normalBias = 0.02;
     this.scene.add(this.keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
-    rimLight.position.set(-22, 16, -24);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x38bdf8, 0.5);
+    this.rimLight.position.set(-22, 16, -24);
+    this.scene.add(this.rimLight);
 
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = this.isMobileDevice ? 2 : Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
     this.textures = createProceduralTextures(maxAniso);
-    this.station = buildStationScene(this.textures, this.isSoftwareGl);
+    this.station = buildStationScene(this.textures, this.isSoftwareGl || this.isMobileDevice);
     this.scene.add(this.station.stationGroup);
 
     // Lobby preview character standing near Cafeteria table
@@ -322,13 +335,30 @@ export class ThirdPersonEngine {
     this.cameraSensitivity = options.cameraSensitivity;
     this.camera.fov = options.cameraFov;
     this.camera.updateProjectionMatrix();
+    this.currentQuality = options.graphicsQuality;
 
     if (!this.isSoftwareGl) {
       const high = options.graphicsQuality === 'high';
       this.renderer.shadowMap.enabled = high;
       this.keyLight.castShadow = high;
+      this.roomLightsEnabled = high;
+
+      // Disable 10 per-room PointLights + PMREM IBL in Balanced mode for smooth mobile 60 FPS
+      for (const light of this.station.roomLights) {
+        light.visible = high;
+      }
+      if (high && !this.envTexture) {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        pmrem.dispose();
+      }
+      this.scene.environment = high ? this.envTexture : null;
       this.renderer.setPixelRatio(
-        high ? Math.min(window.devicePixelRatio, 2) : Math.min(window.devicePixelRatio, 1.25)
+        high
+          ? Math.min(window.devicePixelRatio, 1.75)
+          : this.isMobileDevice
+            ? 1
+            : Math.min(window.devicePixelRatio, 1.2)
       );
     }
   }
@@ -1520,21 +1550,32 @@ export class ThirdPersonEngine {
     const targetFog = playerDimmed ? 0.095 : 0.015;
     this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFog, 5, dt);
 
-    const targetKey = playerDimmed ? 0.22 : 1.35;
+    const targetKey = playerDimmed ? 0.22 : this.roomLightsEnabled ? 1.35 : 1.55;
     this.keyLight.intensity = THREE.MathUtils.damp(this.keyLight.intensity, targetKey, 5, dt);
 
+    const targetHemi = playerDimmed ? 0.22 : this.roomLightsEnabled ? 0.72 : 1.05;
+    this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemi, 5, dt);
+
     const pulseRed = isReactor ? 0.5 + 0.5 * Math.sin(this.elapsedTime * 7) : 0;
-    for (const light of this.station.roomLights) {
-      light.intensity = THREE.MathUtils.damp(
-        light.intensity,
-        14 * lightsDimFactor,
-        6,
-        dt
-      );
-      if (isReactor) {
-        light.color.setRGB(1.0, 0.25 + 0.6 * (1 - pulseRed), 0.25 + 0.6 * (1 - pulseRed));
-      } else {
-        light.color.setHex(0xdbeafe);
+    if (isReactor) {
+      this.rimLight.color.setRGB(1.0, 0.3 + 0.55 * (1 - pulseRed), 0.3 + 0.55 * (1 - pulseRed));
+    } else {
+      this.rimLight.color.setHex(0x38bdf8);
+    }
+
+    if (this.roomLightsEnabled) {
+      for (const light of this.station.roomLights) {
+        light.intensity = THREE.MathUtils.damp(
+          light.intensity,
+          14 * lightsDimFactor,
+          6,
+          dt
+        );
+        if (isReactor) {
+          light.color.setRGB(1.0, 0.25 + 0.6 * (1 - pulseRed), 0.25 + 0.6 * (1 - pulseRed));
+        } else {
+          light.color.setHex(0xdbeafe);
+        }
       }
     }
   }
@@ -1679,7 +1720,8 @@ export class ThirdPersonEngine {
       this.updateActorVisuals(dt);
 
       this.hudEmitAccum += dt;
-      if (this.hudEmitAccum >= 0.08) {
+      const hudInterval = this.isMobileDevice ? 0.14 : 0.08;
+      if (this.hudEmitAccum >= hudInterval) {
         this.hudEmitAccum = 0;
         this.emitHud();
       }
@@ -1792,8 +1834,15 @@ export class ThirdPersonEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    const high = !this.isSoftwareGl && this.currentQuality === 'high';
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+      this.isSoftwareGl
+        ? 1
+        : high
+          ? Math.min(window.devicePixelRatio, 1.75)
+          : this.isMobileDevice
+            ? 1
+            : Math.min(window.devicePixelRatio, 1.2)
     );
   }
 

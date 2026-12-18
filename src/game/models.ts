@@ -607,7 +607,7 @@ export interface StationSceneObjects {
 
 export function buildStationScene(
   textures: ProceduralTextures,
-  isSoftwareGl: boolean
+  isLowPower: boolean
 ): StationSceneObjects {
   const stationGroup = new THREE.Group();
   const roomLights: THREE.PointLight[] = [];
@@ -616,7 +616,7 @@ export function buildStationScene(
   let medScanRing: THREE.Mesh | null = null;
 
   // 1. Exterior Deep-Space Starfield
-  const starCount = 1200;
+  const starCount = isLowPower ? 450 : 1200;
   const starPos = new Float32Array(starCount * 3);
   for (let i = 0; i < starCount; i++) {
     const r = 65 + Math.random() * 85;
@@ -705,7 +705,7 @@ export function buildStationScene(
     const wallGeo = new THREE.BoxGeometry(width, height, depth);
     const wallMesh = new THREE.Mesh(wallGeo, wallMat);
     wallMesh.position.set((w.minX + w.maxX) / 2, height / 2, (w.minZ + w.maxZ) / 2);
-    wallMesh.castShadow = !isSoftwareGl;
+    wallMesh.castShadow = !isLowPower;
     wallMesh.receiveShadow = true;
     stationGroup.add(wallMesh);
 
@@ -723,12 +723,12 @@ export function buildStationScene(
   const topMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.28, metalness: 0.45 });
   const tableBase = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 0.85, 8), pedMat);
   tableBase.position.y = 0.425;
-  tableBase.castShadow = !isSoftwareGl;
+  tableBase.castShadow = !isLowPower;
   tableGroup.add(tableBase);
 
   const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 2.55, 0.22, 8), topMat);
   tableTop.position.y = 0.96;
-  tableTop.castShadow = !isSoftwareGl;
+  tableTop.castShadow = !isLowPower;
   tableTop.receiveShadow = true;
   tableGroup.add(tableTop);
 
@@ -816,10 +816,10 @@ export function buildStationScene(
   const crateMatB = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.65 });
   const c1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 1.5), crateMatA);
   c1.position.set(-0.6, 0.65, -0.4);
-  c1.castShadow = !isSoftwareGl;
+  c1.castShadow = !isLowPower;
   const c2 = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.6, 1.3), crateMatB);
   c2.position.set(0.65, 0.8, 0.35);
-  c2.castShadow = !isSoftwareGl;
+  c2.castShadow = !isLowPower;
   const c3 = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 1.0), crateMatA);
   c3.position.set(-0.4, 1.7, -0.35);
   crateGroup.add(c1, c2, c3);
@@ -859,18 +859,22 @@ export function buildStationScene(
     roughness: 0.15,
   });
 
+  const consoleStandGeo = new THREE.BoxGeometry(0.95, 1.25, 0.55);
+  const consoleScreenGeo = new THREE.BoxGeometry(0.76, 0.48, 0.08);
+  const taskBeaconGeo = new THREE.RingGeometry(0.75, 0.92, 24);
+
   for (const t of TASK_STATIONS) {
     const tGroup = new THREE.Group();
     tGroup.position.set(t.x, 0, t.z);
     tGroup.rotation.y = t.facingY;
 
     if (t.kind !== 'medscan') {
-      const stand = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 0.55), consoleFrameMat);
+      const stand = new THREE.Mesh(consoleStandGeo, consoleFrameMat);
       stand.position.y = 0.625;
-      stand.castShadow = !isSoftwareGl;
+      stand.castShadow = !isLowPower;
       tGroup.add(stand);
 
-      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.48, 0.08), screenMat);
+      const screen = new THREE.Mesh(consoleScreenGeo, screenMat);
       screen.position.set(0, 1.08, 0.27);
       screen.rotation.x = -0.35;
       tGroup.add(screen);
@@ -878,7 +882,7 @@ export function buildStationScene(
 
     // Subtle holographic task ring indicator (visible when task is assigned to player)
     const beacon = new THREE.Mesh(
-      new THREE.RingGeometry(0.75, 0.92, 24),
+      taskBeaconGeo,
       new THREE.MeshBasicMaterial({
         color: 0xfacc15,
         transparent: true,
@@ -895,18 +899,20 @@ export function buildStationScene(
     stationGroup.add(tGroup);
   }
 
-  // 9. Floor Vents (Composite Grated Hatches)
+  // 9. Floor Vents (Composite Grated Hatches with shared geometries)
   const ventFrameMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.8 });
   const ventSlatsMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.8, metalness: 0.3 });
+  const ventFrameGeo = new THREE.BoxGeometry(1.35, 0.05, 1.05);
+  const ventSlatGeo = new THREE.BoxGeometry(1.08, 0.06, 0.08);
   for (const v of VENTS) {
     const vGroup = new THREE.Group();
     vGroup.position.set(v.x, 0.025, v.z);
 
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.05, 1.05), ventFrameMat);
+    const frame = new THREE.Mesh(ventFrameGeo, ventFrameMat);
     vGroup.add(frame);
 
     for (let s = -0.36; s <= 0.37; s += 0.18) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.06, 0.08), ventSlatsMat);
+      const slat = new THREE.Mesh(ventSlatGeo, ventSlatsMat);
       slat.position.z = s;
       vGroup.add(slat);
     }
@@ -952,7 +958,7 @@ export function buildStationScene(
     new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.72 })
   );
   lockerBody.position.y = 1.25;
-  lockerBody.castShadow = !isSoftwareGl;
+  lockerBody.castShadow = !isLowPower;
   wardrobeGroup.add(lockerBody);
 
   const mirrorGlass = new THREE.Mesh(

@@ -67,7 +67,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(true);
   const [sabotageMenuOpen, setSabotageMenuOpen] = useState(false);
-  const [showPad, setShowPad] = useState(false);
+  const [showPad, setShowPad] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+        window.matchMedia('(pointer: coarse)').matches)
+  );
   const [knobPos, setKnobPos] = useState({ x: 0, y: 0 });
   const padRef = useRef<HTMLDivElement | null>(null);
   const dragIdRef = useRef<number | null>(null);

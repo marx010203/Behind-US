@@ -10,6 +10,7 @@ import { MeetingModal } from './components/MeetingModal';
 import { MultiplayerScreen } from './components/MultiplayerScreen';
 import { OptionsModal } from './components/OptionsModal';
 import { QuitModal } from './components/QuitModal';
+import { SplashScreen } from './components/SplashScreen';
 import { StationMapModal } from './components/StationMapModal';
 import { TaskModal } from './components/TaskModal';
 import { DeltaDiff, UpdateModal } from './components/UpdateModal';
@@ -106,7 +107,17 @@ function saveAppearance(
   }
 }
 
+function isMobileEnvironment(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    Capacitor.isNativePlatform() ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+    window.matchMedia('(pointer: coarse)').matches
+  );
+}
+
 function loadSavedOptions(): GameOptions {
+  const defaultQuality: 'high' | 'balanced' = isMobileEnvironment() ? 'balanced' : 'high';
   try {
     const raw = localStorage.getItem(OPTIONS_STORAGE_KEY);
     if (raw) {
@@ -117,7 +128,10 @@ function loadSavedOptions(): GameOptions {
         cameraSensitivity:
           typeof p.cameraSensitivity === 'number' ? p.cameraSensitivity : 1.0,
         cameraFov: typeof p.cameraFov === 'number' ? p.cameraFov : 58,
-        graphicsQuality: p.graphicsQuality === 'balanced' ? 'balanced' : 'high',
+        graphicsQuality:
+          p.graphicsQuality === 'balanced' || p.graphicsQuality === 'high'
+            ? p.graphicsQuality
+            : defaultQuality,
       };
     }
   } catch {
@@ -128,7 +142,7 @@ function loadSavedOptions(): GameOptions {
     volume: 0.8,
     cameraSensitivity: 1.0,
     cameraFov: 58,
-    graphicsQuality: 'high',
+    graphicsQuality: defaultQuality,
   };
 }
 
@@ -137,6 +151,7 @@ export default function App() {
   const engineRef = useRef<ThirdPersonEngine | null>(null);
   const expAwardedRef = useRef(false);
 
+  const [showSplash, setShowSplash] = useState(true);
   const [menuView, setMenuView] = useState<MenuView>('main');
   const [profile, setProfile] = useState<PlayerProfile>(() => loadPlayerProfile());
   const [lobbyConfig, setLobbyConfig] = useState<LobbyConfig>(() => {
@@ -654,7 +669,9 @@ export default function App() {
         </div>
       )}
 
-      {phase === 'lobby' && menuView === 'main' && (
+      {showSplash && <SplashScreen onContinue={() => setShowSplash(false)} />}
+
+      {!showSplash && phase === 'lobby' && menuView === 'main' && (
         <MainMenuScreen
           playerName={lobbyConfig.playerName}
           profile={profile}

@@ -143,7 +143,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                 Graphics Quality
               </div>
               <div className="text-[11px] text-slate-400">
-                High adds dynamic shadows; Balanced saves battery on mobile
+                High: PC shadows & reflections · Balanced: smooth 60 FPS on mobile
               </div>
             </div>
             <div className="flex gap-1 rounded-lg border border-slate-800 bg-slate-900 p-1 shrink-0">

@@ -187,7 +187,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-[#0b111e] p-5 shadow-2xl">
+      <div className="w-full max-w-lg overflow-hidden rounded-xl border border-slate-700/90 bg-[#070c16] shadow-2xl">
+        <div className="h-0.5 w-full bg-gradient-to-r from-rose-500 via-cyan-400 to-transparent" />
+        <div className="p-5">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
           <div className="flex items-center gap-2.5">
             <FolderSync className="h-5 w-5 text-cyan-400" />
@@ -380,6 +382,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               </button>
             </div>
           )}
+        </div>
         </div>
       </div>
     </div>

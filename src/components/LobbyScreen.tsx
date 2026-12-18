@@ -91,7 +91,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </div>
 
       {/* Left-docked Setup Panel leaving center/right 3D preview clear */}
-      <div className="pointer-events-auto w-full max-w-md rounded-xl border border-slate-800 bg-[#0b111e]/95 p-5 shadow-2xl max-h-[82vh] overflow-y-auto thin-scroll">
+      <div className="pointer-events-auto w-full max-w-md overflow-hidden rounded-xl border border-slate-700/85 bg-[#070c16]/94 shadow-[0_24px_60px_rgba(0,0,0,0.75)] max-h-[82vh] flex flex-col">
+        <div className="h-0.5 w-full shrink-0 bg-gradient-to-r from-rose-500 via-cyan-400 to-transparent" />
+        <div className="p-5 overflow-y-auto thin-scroll">
         <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2.5">
           <button
             type="button"
@@ -102,7 +104,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <span>Main Menu</span>
           </button>
           <span className="text-xs font-semibold text-cyan-400">
-            Singleplayer Setup
+            Singleplayer Setup · v1.0
           </span>
         </div>
 
@@ -339,6 +341,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <span>F Shoot/Kill</span>
           <span>·</span>
           <span>V Vent</span>
+        </div>
         </div>
       </div>
     </div>

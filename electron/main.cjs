@@ -9,6 +9,7 @@ const REPO_REGEX = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 let mainWindow = null;
 let cachedRemoteManifest = null;
 let cachedDiff = null;
+let cachedRef = 'updates';
 
 function getBundleDir() {
   return path.join(app.getPath('userData'), 'active-bundle');
@@ -147,7 +148,7 @@ function getLocalManifest() {
   return computed;
 }
 
-function fetchBuffer(url) {
+function fetchBuffer(url, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     if (!url.startsWith('https://')) {
       reject(new Error('Only HTTPS update URLs are allowed.'));
@@ -155,14 +156,22 @@ function fetchBuffer(url) {
     }
     const req = https.get(
       url,
-      { headers: { 'User-Agent': 'OrbitBreach-DeltaUpdater/1.0', 'Cache-Control': 'no-cache' } },
+      {
+        headers: {
+          'User-Agent': 'OrbitBreach-DeltaUpdater/1.0',
+          'Cache-Control': 'no-cache, no-store',
+          ...extraHeaders,
+        },
+      },
       (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          resolve(fetchBuffer(res.headers.location));
+          resolve(fetchBuffer(res.headers.location, extraHeaders));
           return;
         }
         if (res.statusCode !== 200) {
-          reject(new Error(`HTTP ${res.statusCode} fetching ${url}`));
+          const err = new Error(`HTTP ${res.statusCode} fetching ${url}`);
+          err.statusCode = res.statusCode;
+          reject(err);
           return;
         }
         const chunks = [];
@@ -175,6 +184,36 @@ function fetchBuffer(url) {
       req.destroy(new Error(`Timeout fetching ${url}`));
     });
   });
+}
+
+async function resolveBranchRef(repo, branch) {
+  try {
+    const buf = await fetchBuffer(
+      `https://api.github.com/repos/${repo}/commits/${branch}?t=${Date.now()}`,
+      { Accept: 'application/vnd.github.sha' }
+    );
+    const sha = buf.toString('utf8').trim();
+    if (/^[0-9a-f]{40}$/i.test(sha)) {
+      return sha;
+    }
+  } catch {
+    // Fallback to branch name if GitHub API is rate-limited
+  }
+  return branch;
+}
+
+async function fetchLatestManifestState(cfg) {
+  const ref = await resolveBranchRef(cfg.repo, cfg.branch);
+  const baseUrl = `https://raw.githubusercontent.com/${cfg.repo}/${ref}`;
+  const manifestBuf = await fetchBuffer(`${baseUrl}/update-manifest.json?t=${Date.now()}`);
+  const remoteManifest = JSON.parse(manifestBuf.toString('utf8'));
+  const localManifest = getLocalManifest();
+  const diff = computeDelta(localManifest, remoteManifest);
+
+  cachedRef = ref;
+  cachedRemoteManifest = remoteManifest;
+  cachedDiff = diff;
+  return { ref, remoteManifest, diff };
 }
 
 function computeDelta(localManifest, remoteManifest) {
@@ -283,14 +322,7 @@ app.whenReady().then(() => {
       throw new Error('Set your GitHub repository (owner/repo) first.');
     }
 
-    const baseUrl = `https://raw.githubusercontent.com/${cfg.repo}/${cfg.branch}`;
-    const manifestBuf = await fetchBuffer(`${baseUrl}/update-manifest.json?t=${Date.now()}`);
-    const remoteManifest = JSON.parse(manifestBuf.toString('utf8'));
-    const localManifest = getLocalManifest();
-    const diff = computeDelta(localManifest, remoteManifest);
-
-    cachedRemoteManifest = remoteManifest;
-    cachedDiff = diff;
+    const { diff } = await fetchLatestManifestState(cfg);
     return diff;
   });
 
@@ -299,81 +331,96 @@ app.whenReady().then(() => {
     if (!cfg.repo || !REPO_REGEX.test(cfg.repo)) {
       throw new Error('GitHub repository not configured.');
     }
-    if (!cachedRemoteManifest || !cachedDiff) {
-      throw new Error('Check for updates first.');
-    }
 
-    const toDownload = [...cachedDiff.added, ...cachedDiff.modified];
-    const totalFiles = toDownload.length;
-    const bundleDir = getBundleDir();
-    const stagingDir = path.join(app.getPath('userData'), 'update-staging');
+    const downloadAndStage = async (attempt) => {
+      // Always refresh manifest before applying so hashed Vite asset names are never stale
+      const { ref, remoteManifest, diff } = await fetchLatestManifestState(cfg);
+      const toDownload = [...diff.added, ...diff.modified];
+      const totalFiles = toDownload.length;
+      const bundleDir = getBundleDir();
+      const stagingDir = path.join(app.getPath('userData'), 'update-staging');
 
-    fs.rmSync(stagingDir, { recursive: true, force: true });
-    fs.mkdirSync(stagingDir, { recursive: true });
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      fs.mkdirSync(stagingDir, { recursive: true });
 
-    const baseUrl = `https://raw.githubusercontent.com/${cfg.repo}/${cfg.branch}/files`;
-    let downloadedBytes = 0;
+      const baseUrl = `https://raw.githubusercontent.com/${cfg.repo}/${ref}/files`;
+      let downloadedBytes = 0;
 
-    for (let i = 0; i < toDownload.length; i++) {
-      const item = toDownload[i];
-      const fileUrl = `${baseUrl}/${item.path}?t=${Date.now()}`;
+      for (let i = 0; i < toDownload.length; i++) {
+        const item = toDownload[i];
+        const fileUrl = `${baseUrl}/${item.path}`;
+        sendProgress({
+          currentIndex: i + 1,
+          totalFiles,
+          currentFile: item.path,
+          downloadedBytes,
+          totalBytes: diff.downloadBytes,
+        });
+
+        let buf;
+        try {
+          buf = await fetchBuffer(fileUrl);
+        } catch (err) {
+          if (err && err.statusCode === 404 && attempt === 0) {
+            return downloadAndStage(1);
+          }
+          throw err;
+        }
+
+        const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
+        if (actualHash !== item.sha256) {
+          if (attempt === 0) {
+            return downloadAndStage(1);
+          }
+          throw new Error(`Checksum mismatch for ${item.path}`);
+        }
+
+        const stageDest = safeResolveInDir(stagingDir, item.path);
+        fs.mkdirSync(path.dirname(stageDest), { recursive: true });
+        fs.writeFileSync(stageDest, buf);
+        downloadedBytes += buf.length;
+      }
+
+      // Apply staged updated files atomically into active bundle
+      for (const item of toDownload) {
+        const srcFile = safeResolveInDir(stagingDir, item.path);
+        const destFile = safeResolveInDir(bundleDir, item.path);
+        fs.mkdirSync(path.dirname(destFile), { recursive: true });
+        fs.copyFileSync(srcFile, destFile);
+      }
+
+      // Remove deleted files
+      for (const delPath of diff.deleted) {
+        const target = safeResolveInDir(bundleDir, delPath);
+        if (fs.existsSync(target)) {
+          fs.unlinkSync(target);
+        }
+      }
+
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+
+      // Save updated local manifest
+      fs.writeFileSync(
+        getLocalManifestPath(),
+        JSON.stringify(remoteManifest, null, 2)
+      );
+
       sendProgress({
-        currentIndex: i + 1,
+        currentIndex: totalFiles,
         totalFiles,
-        currentFile: item.path,
-        downloadedBytes,
-        totalBytes: cachedDiff.downloadBytes,
+        currentFile: 'Done',
+        downloadedBytes: diff.downloadBytes,
+        totalBytes: diff.downloadBytes,
       });
 
-      const buf = await fetchBuffer(fileUrl);
-      const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
-      if (actualHash !== item.sha256) {
-        throw new Error(`Checksum mismatch for ${item.path}`);
-      }
+      const appliedCommit = remoteManifest.commit;
+      cachedRemoteManifest = null;
+      cachedDiff = null;
 
-      const stageDest = safeResolveInDir(stagingDir, item.path);
-      fs.mkdirSync(path.dirname(stageDest), { recursive: true });
-      fs.writeFileSync(stageDest, buf);
-      downloadedBytes += buf.length;
-    }
+      return { ok: true, updatedFiles: totalFiles, commit: appliedCommit };
+    };
 
-    // Apply staged updated files atomically into active bundle
-    for (const item of toDownload) {
-      const srcFile = safeResolveInDir(stagingDir, item.path);
-      const destFile = safeResolveInDir(bundleDir, item.path);
-      fs.mkdirSync(path.dirname(destFile), { recursive: true });
-      fs.copyFileSync(srcFile, destFile);
-    }
-
-    // Remove deleted files
-    for (const delPath of cachedDiff.deleted) {
-      const target = safeResolveInDir(bundleDir, delPath);
-      if (fs.existsSync(target)) {
-        fs.unlinkSync(target);
-      }
-    }
-
-    fs.rmSync(stagingDir, { recursive: true, force: true });
-
-    // Save updated local manifest
-    fs.writeFileSync(
-      getLocalManifestPath(),
-      JSON.stringify(cachedRemoteManifest, null, 2)
-    );
-
-    sendProgress({
-      currentIndex: totalFiles,
-      totalFiles,
-      currentFile: 'Done',
-      downloadedBytes: cachedDiff.downloadBytes,
-      totalBytes: cachedDiff.downloadBytes,
-    });
-
-    const appliedCommit = cachedRemoteManifest.commit;
-    cachedRemoteManifest = null;
-    cachedDiff = null;
-
-    return { ok: true, updatedFiles: totalFiles, commit: appliedCommit };
+    return downloadAndStage(0);
   });
 
   ipcMain.handle('updater:reload', () => {

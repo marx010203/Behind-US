@@ -48,6 +48,11 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
       {/* Top Bar */}
       <div className="flex items-start justify-between gap-4">
         <div>
+          <div className="mb-1 flex items-center gap-2 text-[11px] font-bold tracking-[0.22em] text-rose-400 uppercase">
+            <span>MARX GAMES</span>
+            <span className="text-slate-600">·</span>
+            <span className="font-mono-num text-cyan-300">VERSION 1.0</span>
+          </div>
           <h1 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-slate-50">
             Orbit Breach
           </h1>
@@ -102,14 +107,21 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
       </div>
 
       {/* Left-docked Main Menu Panel leaving 3D Crewmate & Cafeteria clear */}
-      <div className="pointer-events-auto w-full max-w-sm rounded-xl border border-slate-800 bg-[#0b111e]/95 p-5 shadow-2xl">
-        <div className="mb-4 border-b border-slate-800 pb-3">
-          <h2 className="font-display text-lg font-bold text-slate-100">
-            Main Menu
-          </h2>
-          <p className="text-xs text-slate-400">
-            Solo bots, Hotspot LAN, or online rooms · {profile.wins} Wins · {profile.tasksCompleted} Tasks
-          </p>
+      <div className="pointer-events-auto w-full max-w-sm overflow-hidden rounded-xl border border-slate-700/85 bg-[#070c16]/94 shadow-[0_24px_60px_rgba(0,0,0,0.75)]">
+        <div className="h-0.5 w-full bg-gradient-to-r from-rose-500 via-cyan-400 to-transparent" />
+        <div className="p-5">
+        <div className="mb-4 flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+          <div>
+            <h2 className="font-display text-lg font-bold text-slate-100">
+              Main Menu
+            </h2>
+            <p className="text-xs text-slate-400">
+              Solo bots, Hotspot LAN, or online rooms · {profile.wins} Wins · {profile.tasksCompleted} Tasks
+            </p>
+          </div>
+          <span className="shrink-0 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-cyan-300">
+            v1.0
+          </span>
         </div>
 
         <div className="space-y-2.5">
@@ -183,13 +195,19 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
             </span>
           </button>
         </div>
+        </div>
       </div>
 
-      {/* Subtle Bottom Controls Hint */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-        <span>Drag screen to orbit camera</span>
-        <span aria-hidden="true">·</span>
-        <span>Map: Tab · Special Ability: Q · Interact: E</span>
+      {/* Subtle Bottom Controls Hint & Studio Mark */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>Drag screen to orbit camera</span>
+          <span aria-hidden="true">·</span>
+          <span>Map: Tab · Special Ability: Q · Interact: E</span>
+        </div>
+        <div className="font-display text-[11px] font-bold tracking-[0.18em] text-slate-500 uppercase">
+          MARX GAMES · v1.0
+        </div>
       </div>
     </div>
   );
