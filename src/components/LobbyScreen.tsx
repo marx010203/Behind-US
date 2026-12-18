@@ -1,0 +1,223 @@
+import React from 'react';
+import { LobbyConfig, SUIT_COLORS } from '../game/types';
+import { Shield, Skull, Shuffle, Play, FolderSync } from 'lucide-react';
+
+interface LobbyScreenProps {
+  config: LobbyConfig;
+  updateAvailable?: boolean;
+  onChange: (next: LobbyConfig) => void;
+  onStart: () => void;
+  onOpenUpdates: () => void;
+}
+
+export const LobbyScreen: React.FC<LobbyScreenProps> = ({
+  config,
+  updateAvailable,
+  onChange,
+  onStart,
+  onOpenUpdates,
+}) => {
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-5 md:p-8">
+      {/* Top Minimal Header */}
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="font-display text-3xl md:text-4xl font-extrabold tracking-tight text-slate-50">
+            Orbit Breach
+          </h1>
+          <p className="mt-1 text-sm text-slate-400">
+            3D Third-Person Social Deduction · Orbital Station Skeld-9
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenUpdates}
+          className={`pointer-events-auto flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+            updateAvailable
+              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+              : 'border-slate-700 bg-[#0b111e]/95 text-slate-200 hover:border-slate-500'
+          }`}
+        >
+          <FolderSync className="h-4 w-4 text-cyan-400" />
+          <span>{updateAvailable ? 'Update Ready' : 'Updates'}</span>
+        </button>
+      </div>
+
+      {/* Left-docked Setup Panel leaving center/right 3D preview clear */}
+      <div className="pointer-events-auto w-full max-w-md rounded-xl border border-slate-800 bg-[#0b111e]/95 p-5 shadow-2xl">
+        <div className="space-y-4">
+          {/* Player Callsign */}
+          <div>
+            <label className="block text-xs font-medium text-slate-400 mb-1.5">
+              Callsign
+            </label>
+            <input
+              type="text"
+              maxLength={14}
+              value={config.playerName}
+              onChange={(e) => onChange({ ...config, playerName: e.target.value })}
+              placeholder="Commander"
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+            />
+          </div>
+
+          {/* Suit Color Swatches */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-medium text-slate-400">EVA Suit Color</span>
+              <span className="text-xs text-slate-300">
+                {SUIT_COLORS.find((c) => c.id === config.playerColorId)?.name}
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-2">
+              {SUIT_COLORS.map((suit) => {
+                const selected = suit.id === config.playerColorId;
+                return (
+                  <button
+                    key={suit.id}
+                    type="button"
+                    onClick={() => onChange({ ...config, playerColorId: suit.id })}
+                    aria-label={suit.name}
+                    className={`h-9 rounded-lg border transition-transform flex items-center justify-center ${
+                      selected
+                        ? 'border-white scale-105 ring-2 ring-cyan-400/60'
+                        : 'border-slate-700 hover:border-slate-500'
+                    }`}
+                    style={{ backgroundColor: suit.hex }}
+                  >
+                    {selected && (
+                      <span className="h-2.5 w-2.5 rounded-sm bg-white/90" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Role Selection */}
+          <div>
+            <span className="block text-xs font-medium text-slate-400 mb-1.5">
+              Role Assignment
+            </span>
+            <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-900 p-1 border border-slate-800">
+              {(
+                [
+                  { id: 'random', label: 'Random', icon: Shuffle },
+                  { id: 'crewmate', label: 'Crewmate', icon: Shield },
+                  { id: 'impostor', label: 'Impostor', icon: Skull },
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const active = config.preferredRole === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChange({ ...config, preferredRole: opt.id })}
+                    className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      active
+                        ? opt.id === 'impostor'
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-cyan-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Crew Size & Impostor Count */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-medium text-slate-400">Crew Size</span>
+                <span className="font-mono-num text-xs font-semibold text-slate-200">
+                  {config.totalPlayers}
+                </span>
+              </div>
+              <div className="flex gap-1">
+                {[6, 7, 8, 9].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() =>
+                      onChange({
+                        ...config,
+                        totalPlayers: n,
+                        impostorCount: n < 7 ? 1 : config.impostorCount,
+                      })
+                    }
+                    className={`flex-1 rounded-md py-1.5 font-mono-num text-xs font-semibold border transition-colors ${
+                      config.totalPlayers === n
+                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-medium text-slate-400">Impostors</span>
+                <span className="font-mono-num text-xs font-semibold text-slate-200">
+                  {config.impostorCount}
+                </span>
+              </div>
+              <div className="flex gap-1">
+                {[1, 2].map((n) => {
+                  const disabled = n === 2 && config.totalPlayers < 7;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => onChange({ ...config, impostorCount: n })}
+                      className={`flex-1 rounded-md py-1.5 font-mono-num text-xs font-semibold border transition-colors ${
+                        disabled
+                          ? 'border-slate-800/50 bg-slate-900/40 text-slate-600 cursor-not-allowed'
+                          : config.impostorCount === n
+                            ? 'border-rose-400 bg-rose-500/20 text-rose-200'
+                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onStart}
+            className="mt-1 flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-500 px-5 py-3 font-display text-sm font-bold tracking-wide text-slate-950 transition-colors hover:bg-cyan-400 active:scale-[0.99]"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            <span>Launch Match</span>
+          </button>
+        </div>
+
+        <div className="mt-4 border-t border-slate-800/80 pt-3 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
+          <span>Move: WASD / Arrows</span>
+          <span>·</span>
+          <span>Orbit Camera: Drag Mouse</span>
+          <span>·</span>
+          <span>Interact: E</span>
+          <span>·</span>
+          <span>Report: R</span>
+          <span>·</span>
+          <span>Kill / Vent: F / V</span>
+        </div>
+      </div>
+    </div>
+  );
+};

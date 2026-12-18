@@ -1,0 +1,84 @@
+name: Build Windows EXE & Delta Updates
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-and-delta:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Vite production bundle
+        run: npm run build
+
+      - name: Generate per-file SHA-256 delta manifest
+        run: node scripts/generate-delta-manifest.mjs
+
+      - name: Publish delta files to updates branch
+        shell: bash
+        run: |
+          cd dist-delta
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b updates
+          git add .
+          git commit -m "Delta update for ${{ github.sha }}"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push -f origin updates
+
+      - name: Stamp repository into Electron updater defaults
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            fs.writeFileSync('electron/updater-defaults.json', JSON.stringify({
+              repo: '${{ github.repository }}',
+              branch: 'updates'
+            }, null, 2));
+          "
+
+      - name: Install Electron builder dependencies
+        working-directory: electron
+        run: npm install
+
+      - name: Build Windows EXE (Installer & Portable)
+        working-directory: electron
+        run: npm run build:win
+
+      - name: Upload EXE build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbit-Breach-Windows-EXE
+          path: |
+            release/*.exe
+
+      - name: Create or Update GitHub Release with EXE
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-exe
+          name: Orbit Breach Desktop (Windows EXE)
+          body: |
+            Windows desktop builds of **Orbit Breach** with built-in incremental delta updates.
+            Future pushes to `main` automatically update only changed files inside the game without re-downloading the `.exe`.
+          files: |
+            release/*.exe
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

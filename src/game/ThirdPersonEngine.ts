@@ -1,0 +1,1216 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { soundEngine } from './audio';
+import { assignNextBotGoal, updateAiBots } from './ai';
+import {
+  EMERGENCY_BUTTON_POS,
+  SABOTAGE_FIX_PANELS,
+  TASK_STATIONS,
+  VENTS,
+  clampCameraToWalls,
+  getRoomAt,
+  hasLineOfSight,
+  resolveWallCollisions,
+} from './mapData';
+import {
+  CrewmateRig,
+  StationSceneObjects,
+  buildStationScene,
+  createCrewmateMesh,
+  createDeadBodyMesh,
+} from './models';
+import { ProceduralTextures, createProceduralTextures } from './textures';
+import {
+  CrewActor,
+  DeadBody,
+  GamePhase,
+  HudSnapshot,
+  LobbyConfig,
+  ProximityPrompt,
+  Role,
+  SUIT_COLORS,
+  SabotageState,
+  SabotageType,
+  SuitColor,
+  VentNode,
+} from './types';
+
+// Module-level reusable math helpers (zero GC inside animation loop)
+const _camTarget = new THREE.Vector3();
+const _desiredCamPos = new THREE.Vector3();
+
+const BOT_NAMES = [
+  'Astra',
+  'Vega',
+  'Orion',
+  'Lyra',
+  'Nova',
+  'Kael',
+  'Zuri',
+  'Sol',
+  'Echo',
+];
+
+export interface EngineCallbacks {
+  onHudUpdate: (snapshot: HudSnapshot) => void;
+  onOpenTask: (taskId: string) => void;
+  onTriggerMeeting: (
+    reason: 'emergency' | 'body',
+    caller: CrewActor,
+    body?: DeadBody
+  ) => void;
+  onGameOver: (winner: Role, reason: string) => void;
+}
+
+export class ThirdPersonEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private textures: ProceduralTextures;
+  private station: StationSceneObjects;
+  private clock = new THREE.Clock();
+  private frameId = 0;
+  private disposed = false;
+
+  // Lighting refs for Sabotage dimming
+  private keyLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private fog!: THREE.FogExp2;
+
+  // Dynamic meshes
+  private actorRigs = new Map<string, CrewmateRig>();
+  private bodyMeshes = new Map<string, THREE.Group>();
+  private lobbyPreviewRig: CrewmateRig | null = null;
+  private lobbyPreviewColorId = 'crimson';
+
+  // Game State
+  public phase: GamePhase = 'lobby';
+  public actors: CrewActor[] = [];
+  public bodies: DeadBody[] = [];
+  public sabotage: SabotageState = { type: null, timer: 0, fixedByPlayer: false };
+  private sabotageCooldown = 12;
+  private emergencyCooldown = 10;
+  private winner: Role | null = null;
+  private winReason = '';
+  private totalTasksTarget = 0;
+  private totalTasksCompleted = 0;
+  private elapsedTime = 0;
+  private hudEmitAccum = 0;
+  private footstepAccum = 0;
+  private sabotagePulseAccum = 0;
+
+  // Controls & Camera Orbit
+  private keys: Record<string, boolean> = {};
+  private joystickMove = { x: 0, y: 0 };
+  private camYaw = Math.PI; // Facing -Z into station initially
+  private camPitch = 0.48;
+  private camDist = 6.2;
+  private isDragging = false;
+  private lastPointer = { x: 0, y: 0 };
+  private currentCamPos = new THREE.Vector3(0, 5, 10);
+
+  // Bound event listeners
+  private onResizeBound: () => void;
+  private onKeyDownBound: (e: KeyboardEvent) => void;
+  private onKeyUpBound: (e: KeyboardEvent) => void;
+  private onPointerDownBound: (e: PointerEvent) => void;
+  private onPointerMoveBound: (e: PointerEvent) => void;
+  private onPointerUpBound: () => void;
+  private onWheelBound: (e: WheelEvent) => void;
+
+  constructor(container: HTMLElement, callbacks: EngineCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    this.isSoftwareGl = (() => {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h);
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x04070e);
+    this.fog = new THREE.FogExp2(0x050811, 0.015);
+    this.scene.fog = this.fog;
+
+    this.camera = new THREE.PerspectiveCamera(58, w / h, 0.1, 180);
+
+    // Studio IBL Environment Map
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // Warm/Cool 3-Point Rig
+    this.hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x1e293b, 0.72);
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(0xfff1e0, 1.35);
+    this.keyLight.position.set(16, 28, 14);
+    this.keyLight.castShadow = !this.isSoftwareGl;
+    this.keyLight.shadow.mapSize.width = 2048;
+    this.keyLight.shadow.mapSize.height = 2048;
+    this.keyLight.shadow.camera.near = 2;
+    this.keyLight.shadow.camera.far = 85;
+    const d = 38;
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.02;
+    this.scene.add(this.keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+    rimLight.position.set(-22, 16, -24);
+    this.scene.add(rimLight);
+
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.textures = createProceduralTextures(maxAniso);
+    this.station = buildStationScene(this.textures, this.isSoftwareGl);
+    this.scene.add(this.station.stationGroup);
+
+    // Lobby preview character standing near Cafeteria table
+    this.rebuildLobbyPreview('crimson');
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // Bind events
+    this.onResizeBound = this.handleResize.bind(this);
+    this.onKeyDownBound = this.handleKeyDown.bind(this);
+    this.onKeyUpBound = this.handleKeyUp.bind(this);
+    this.onPointerDownBound = this.handlePointerDown.bind(this);
+    this.onPointerMoveBound = this.handlePointerMove.bind(this);
+    this.onPointerUpBound = this.handlePointerUp.bind(this);
+    this.onWheelBound = this.handleWheel.bind(this);
+
+    window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.onPointerDownBound);
+    window.addEventListener('pointermove', this.onPointerMoveBound);
+    window.addEventListener('pointerup', this.onPointerUpBound);
+    dom.addEventListener('wheel', this.onWheelBound, { passive: true });
+
+    this.clock.start();
+    this.tick();
+  }
+
+  public rebuildLobbyPreview(colorId: string) {
+    this.lobbyPreviewColorId = colorId;
+    if (this.lobbyPreviewRig) {
+      this.scene.remove(this.lobbyPreviewRig.group);
+    }
+    const suit = SUIT_COLORS.find((c) => c.id === colorId) ?? SUIT_COLORS[0];
+    this.lobbyPreviewRig = createCrewmateMesh(
+      suit,
+      this.textures.contactShadow,
+      this.isSoftwareGl
+    );
+    this.lobbyPreviewRig.group.position.set(0, 0, 5.2);
+    this.lobbyPreviewRig.group.visible = this.phase === 'lobby';
+    this.scene.add(this.lobbyPreviewRig.group);
+  }
+
+  public startGame(config: LobbyConfig) {
+    // Clear existing actor & body meshes
+    this.actorRigs.forEach((rig) => this.scene.remove(rig.group));
+    this.actorRigs.clear();
+    this.bodyMeshes.forEach((m) => this.scene.remove(m));
+    this.bodyMeshes.clear();
+
+    if (this.lobbyPreviewRig) {
+      this.lobbyPreviewRig.group.visible = false;
+    }
+
+    this.bodies = [];
+    this.sabotage = { type: null, timer: 0, fixedByPlayer: false };
+    this.sabotageCooldown = 12;
+    this.emergencyCooldown = 12;
+    this.winner = null;
+    this.winReason = '';
+    this.elapsedTime = 0;
+
+    const playerColor =
+      SUIT_COLORS.find((c) => c.id === config.playerColorId) ?? SUIT_COLORS[0];
+    const remainingColors = SUIT_COLORS.filter((c) => c.id !== playerColor.id).sort(
+      () => Math.random() - 0.5
+    );
+    const botNames = [...BOT_NAMES].sort(() => Math.random() - 0.5);
+
+    const total = Math.max(5, Math.min(9, config.totalPlayers));
+    const impCount = Math.min(config.impostorCount, total >= 7 ? 2 : 1);
+
+    // Determine player role
+    let playerRole: Role = 'crewmate';
+    if (config.preferredRole === 'impostor') {
+      playerRole = 'impostor';
+    } else if (config.preferredRole === 'random') {
+      playerRole = Math.random() < impCount / total ? 'impostor' : 'crewmate';
+    }
+
+    // Assign remaining impostor slots to bots
+    const botCount = total - 1;
+    const remainingImps = Math.max(0, impCount - (playerRole === 'impostor' ? 1 : 0));
+    const botRoles: Role[] = Array(botCount).fill('crewmate');
+    for (let i = 0; i < remainingImps; i++) {
+      botRoles[i] = 'impostor';
+    }
+    botRoles.sort(() => Math.random() - 0.5);
+
+    this.actors = [];
+    const spawnAngleStep = (Math.PI * 2) / total;
+    const spawnRadius = 5.4;
+
+    const pickTaskSet = () => {
+      const shuffled = [...TASK_STATIONS].sort(() => Math.random() - 0.5);
+      return shuffled.slice(0, 4).map((t) => t.id);
+    };
+
+    // Create Player at index 0
+    const pAngle = 0;
+    const playerActor: CrewActor = {
+      id: 'player',
+      name: config.playerName.trim() || 'Commander',
+      color: playerColor,
+      role: playerRole,
+      alive: true,
+      isPlayer: true,
+      x: Math.sin(pAngle) * spawnRadius,
+      z: Math.cos(pAngle) * spawnRadius,
+      rotationY: Math.PI,
+      speed: 6.4,
+      walkPhase: 0,
+      currentRoom: 'cafeteria',
+      currentRoomName: 'Cafeteria',
+      inVent: false,
+      currentVentId: null,
+      killCooldown: playerRole === 'impostor' ? 12 : 0,
+      path: [],
+      targetWaypointId: null,
+      pauseTimer: 0,
+      assignedTaskIds: pickTaskSet(),
+      completedTaskIds: [],
+      sightings: [],
+      sawKillById: null,
+      sawKillRoom: null,
+      fakeTaskTimer: 0,
+    };
+    this.actors.push(playerActor);
+
+    // Create AI Bots
+    for (let i = 0; i < botCount; i++) {
+      const ang = (i + 1) * spawnAngleStep;
+      const role = botRoles[i];
+      const bot: CrewActor = {
+        id: `bot_${i}`,
+        name: botNames[i % botNames.length],
+        color: remainingColors[i % remainingColors.length],
+        role,
+        alive: true,
+        isPlayer: false,
+        x: Math.sin(ang) * spawnRadius,
+        z: Math.cos(ang) * spawnRadius,
+        rotationY: ang + Math.PI,
+        speed: 4.5 + Math.random() * 0.5,
+        walkPhase: 0,
+        currentRoom: 'cafeteria',
+        currentRoomName: 'Cafeteria',
+        inVent: false,
+        currentVentId: null,
+        killCooldown: role === 'impostor' ? 16 : 0,
+        path: [],
+        targetWaypointId: null,
+        pauseTimer: 0.6 + Math.random() * 1.4,
+        assignedTaskIds: pickTaskSet(),
+        completedTaskIds: [],
+        sightings: [],
+        sawKillById: null,
+        sawKillRoom: null,
+        fakeTaskTimer: 0,
+      };
+      assignNextBotGoal(bot, this.sabotage);
+      this.actors.push(bot);
+    }
+
+    // Create 3D meshes for all actors
+    for (const actor of this.actors) {
+      const rig = createCrewmateMesh(
+        actor.color,
+        this.textures.contactShadow,
+        this.isSoftwareGl
+      );
+      rig.group.position.set(actor.x, 0, actor.z);
+      rig.group.rotation.y = actor.rotationY;
+      // Show subtle impostor red ring only if player is impostor and actor is teammate
+      if (playerRole === 'impostor' && actor.role === 'impostor') {
+        (rig.ringMesh.material as THREE.MeshBasicMaterial).color.setHex(0xef4444);
+        (rig.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.75;
+      } else if (actor.isPlayer) {
+        (rig.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.65;
+      } else {
+        (rig.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0.18;
+      }
+      this.scene.add(rig.group);
+      this.actorRigs.set(actor.id, rig);
+    }
+
+    this.recomputeTaskProgress();
+    this.updateTaskBeacons();
+    this.camYaw = Math.PI;
+    this.camPitch = 0.46;
+    this.camDist = 6.2;
+    this.currentCamPos.set(playerActor.x, 4.5, playerActor.z + 6);
+    this.phase = 'playing';
+    this.emitHud();
+  }
+
+  public setPhase(phase: GamePhase) {
+    this.phase = phase;
+    if (phase === 'lobby' && this.lobbyPreviewRig) {
+      this.lobbyPreviewRig.group.visible = true;
+    }
+    this.emitHud();
+  }
+
+  public returnToLobby() {
+    this.actorRigs.forEach((rig) => this.scene.remove(rig.group));
+    this.actorRigs.clear();
+    this.bodyMeshes.forEach((m) => this.scene.remove(m));
+    this.bodyMeshes.clear();
+    this.actors = [];
+    this.bodies = [];
+    this.sabotage = { type: null, timer: 0, fixedByPlayer: false };
+    this.phase = 'lobby';
+    this.rebuildLobbyPreview(this.lobbyPreviewColorId);
+    this.emitHud();
+  }
+
+  public getPlayer(): CrewActor | undefined {
+    return this.actors.find((a) => a.isPlayer);
+  }
+
+  public setMoveInput(x: number, y: number) {
+    this.joystickMove.x = x;
+    this.joystickMove.y = y;
+  }
+
+  public resetCamera() {
+    const p = this.getPlayer();
+    this.camYaw = p ? p.rotationY + Math.PI : Math.PI;
+    this.camPitch = 0.46;
+    this.camDist = 6.2;
+  }
+
+  public completePlayerTask(taskId: string) {
+    const p = this.getPlayer();
+    if (!p) return;
+    if (!p.completedTaskIds.includes(taskId)) {
+      p.completedTaskIds.push(taskId);
+    }
+    soundEngine.playTaskComplete();
+    this.phase = 'playing';
+    this.recomputeTaskProgress();
+    this.updateTaskBeacons();
+    this.checkWinConditions();
+    this.emitHud();
+  }
+
+  public playerKillNearest() {
+    const p = this.getPlayer();
+    if (!p || !p.alive || p.role !== 'impostor' || p.killCooldown > 0 || p.inVent) return;
+    const prompts = this.computePrompts(p);
+    if (!prompts.nearestVictim) return;
+
+    this.executeKill(p, prompts.nearestVictim);
+    p.killCooldown = 20;
+    this.emitHud();
+  }
+
+  public playerToggleOrCycleVent() {
+    const p = this.getPlayer();
+    if (!p || !p.alive || p.role !== 'impostor') return;
+
+    if (!p.inVent) {
+      const prompts = this.computePrompts(p);
+      if (!prompts.nearestVent) return;
+      p.inVent = true;
+      p.currentVentId = prompts.nearestVent.id;
+      p.x = prompts.nearestVent.x;
+      p.z = prompts.nearestVent.z;
+      soundEngine.playVent();
+    } else {
+      p.inVent = false;
+      p.currentVentId = null;
+      soundEngine.playVent();
+    }
+
+    const rig = this.actorRigs.get(p.id);
+    if (rig) rig.group.visible = !p.inVent;
+    this.emitHud();
+  }
+
+  public playerHopToVent(targetVentId: string) {
+    const p = this.getPlayer();
+    if (!p || !p.inVent) return;
+    const dest = VENTS.find((v) => v.id === targetVentId);
+    if (!dest) return;
+    p.x = dest.x;
+    p.z = dest.z;
+    p.currentVentId = dest.id;
+    const room = getRoomAt(p.x, p.z);
+    p.currentRoom = room.id;
+    p.currentRoomName = room.name;
+    soundEngine.playVent();
+    this.emitHud();
+  }
+
+  public getConnectedVents(): VentNode[] {
+    const p = this.getPlayer();
+    if (!p || !p.currentVentId) return [];
+    const current = VENTS.find((v) => v.id === p.currentVentId);
+    if (!current) return [];
+    return VENTS.filter((v) => current.links.includes(v.id));
+  }
+
+  public playerReportNearestBody() {
+    const p = this.getPlayer();
+    if (!p || !p.alive || p.inVent) return;
+    const prompts = this.computePrompts(p);
+    if (prompts.nearestBody) {
+      this.triggerMeeting('body', p, prompts.nearestBody);
+    }
+  }
+
+  public playerCallEmergencyMeeting() {
+    const p = this.getPlayer();
+    if (!p || !p.alive || this.emergencyCooldown > 0 || this.sabotage.type) return;
+    const prompts = this.computePrompts(p);
+    if (prompts.nearEmergencyButton) {
+      this.triggerMeeting('emergency', p);
+    }
+  }
+
+  public playerUseNearest() {
+    const p = this.getPlayer();
+    if (!p || !p.alive || p.inVent) return;
+    const prompts = this.computePrompts(p);
+
+    if (prompts.nearSabotageFix) {
+      this.fixSabotage(p);
+      return;
+    }
+    if (prompts.nearestTask && p.role === 'crewmate') {
+      soundEngine.playClick();
+      this.phase = 'task_modal';
+      this.callbacks.onOpenTask(prompts.nearestTask.id);
+      this.emitHud();
+      return;
+    }
+    if (prompts.nearEmergencyButton && this.emergencyCooldown <= 0 && !this.sabotage.type) {
+      this.triggerMeeting('emergency', p);
+    }
+  }
+
+  public triggerSabotage(type: Exclude<SabotageType, null>) {
+    if (this.sabotage.type || this.sabotageCooldown > 0) return;
+    this.sabotage = {
+      type,
+      timer: type === 'reactor' ? 35 : 0,
+      fixedByPlayer: false,
+    };
+    this.sabotageCooldown = 28;
+    soundEngine.playSabotagePulse();
+    this.updateSabotageBeacons();
+    this.emitHud();
+  }
+
+  private fixSabotage(fixer: CrewActor) {
+    if (!this.sabotage.type) return;
+    void fixer;
+    this.sabotage = { type: null, timer: 0, fixedByPlayer: true };
+    soundEngine.playTaskComplete();
+    this.updateSabotageBeacons();
+    this.emitHud();
+  }
+
+  public finishMeeting(ejectedActorId: string | null) {
+    if (ejectedActorId) {
+      const target = this.actors.find((a) => a.id === ejectedActorId);
+      if (target) {
+        target.alive = false;
+        const rig = this.actorRigs.get(target.id);
+        if (rig) rig.group.visible = false;
+      }
+    }
+
+    // Clear all reported bodies from the map & reset spawn around Cafeteria table
+    this.bodies.forEach((b) => {
+      const m = this.bodyMeshes.get(b.id);
+      if (m) this.scene.remove(m);
+    });
+    this.bodies = [];
+    this.bodyMeshes.clear();
+
+    const alive = this.actors.filter((a) => a.alive);
+    const angleStep = (Math.PI * 2) / Math.max(1, alive.length);
+    alive.forEach((a, idx) => {
+      const ang = idx * angleStep;
+      a.x = Math.sin(ang) * 5.2;
+      a.z = Math.cos(ang) * 5.2;
+      a.inVent = false;
+      a.currentVentId = null;
+      a.sawKillById = null;
+      a.sightings = [];
+      if (a.role === 'impostor') a.killCooldown = Math.max(a.killCooldown, 14);
+      const rig = this.actorRigs.get(a.id);
+      if (rig) {
+        rig.group.visible = true;
+        rig.group.position.set(a.x, 0, a.z);
+      }
+      if (!a.isPlayer) assignNextBotGoal(a, this.sabotage);
+    });
+
+    this.emergencyCooldown = 15;
+    this.phase = 'playing';
+    this.checkWinConditions();
+    this.emitHud();
+  }
+
+  private executeKill(killer: CrewActor, victim: CrewActor) {
+    if (!victim.alive) return;
+    victim.alive = false;
+    soundEngine.playKill();
+
+    // Hide victim rig, spawn dead body mesh
+    const rig = this.actorRigs.get(victim.id);
+    if (rig) rig.group.visible = false;
+
+    const body: DeadBody = {
+      id: `body_${victim.id}_${Date.now()}`,
+      victimId: victim.id,
+      victimName: victim.name,
+      color: victim.color,
+      x: victim.x,
+      z: victim.z,
+      rotationY: victim.rotationY,
+      roomName: victim.currentRoomName,
+      reported: false,
+    };
+    this.bodies.push(body);
+
+    const bodyMesh = createDeadBodyMesh(victim.color, this.textures.contactShadow);
+    bodyMesh.position.set(body.x, 0, body.z);
+    bodyMesh.rotation.y = body.rotationY;
+    this.scene.add(bodyMesh);
+    this.bodyMeshes.set(body.id, bodyMesh);
+
+    // Move killer briefly to victim spot if player killed
+    if (killer.isPlayer) {
+      killer.x = victim.x;
+      killer.z = victim.z;
+    }
+
+    this.checkWinConditions();
+  }
+
+  private triggerMeeting(reason: 'emergency' | 'body', caller: CrewActor, body?: DeadBody) {
+    if (this.phase !== 'playing') return;
+    if (body) body.reported = true;
+    this.sabotage = { type: null, timer: 0, fixedByPlayer: false };
+    this.updateSabotageBeacons();
+    this.phase = 'meeting';
+    soundEngine.playEmergencyAlarm();
+    this.callbacks.onTriggerMeeting(reason, caller, body);
+    this.emitHud();
+  }
+
+  private recomputeTaskProgress() {
+    const crew = this.actors.filter((a) => a.role === 'crewmate');
+    this.totalTasksTarget = crew.reduce((sum, a) => sum + a.assignedTaskIds.length, 0);
+    this.totalTasksCompleted = crew.reduce((sum, a) => sum + a.completedTaskIds.length, 0);
+  }
+
+  private checkWinConditions() {
+    if (this.phase === 'gameover') return;
+    const aliveCrew = this.actors.filter((a) => a.alive && a.role === 'crewmate').length;
+    const aliveImps = this.actors.filter((a) => a.alive && a.role === 'impostor').length;
+
+    if (aliveImps === 0) {
+      this.winner = 'crewmate';
+      this.winReason = 'All Impostors were ejected from Orbit Station Skeld-9.';
+      this.phase = 'gameover';
+      this.callbacks.onGameOver('crewmate', this.winReason);
+      return;
+    }
+
+    if (this.totalTasksTarget > 0 && this.totalTasksCompleted >= this.totalTasksTarget) {
+      this.winner = 'crewmate';
+      this.winReason = 'All station maintenance tasks were successfully completed.';
+      this.phase = 'gameover';
+      this.callbacks.onGameOver('crewmate', this.winReason);
+      return;
+    }
+
+    if (aliveImps >= aliveCrew) {
+      this.winner = 'impostor';
+      this.winReason = 'Impostors outnumber the remaining Crewmates aboard the station.';
+      this.phase = 'gameover';
+      this.callbacks.onGameOver('impostor', this.winReason);
+      return;
+    }
+
+    if (this.sabotage.type === 'reactor' && this.sabotage.timer <= 0) {
+      this.winner = 'impostor';
+      this.winReason = 'Reactor core containment failed before Crewmates stabilized the system.';
+      this.phase = 'gameover';
+      this.callbacks.onGameOver('impostor', this.winReason);
+    }
+  }
+
+  private updateTaskBeacons() {
+    const p = this.getPlayer();
+    this.station.taskBeaconMeshes.forEach((mesh, taskId) => {
+      if (!p || p.role !== 'crewmate') {
+        mesh.visible = false;
+      } else {
+        const assigned = p.assignedTaskIds.includes(taskId);
+        const done = p.completedTaskIds.includes(taskId);
+        mesh.visible = assigned && !done;
+      }
+    });
+  }
+
+  private updateSabotageBeacons() {
+    this.station.sabotageOverlays.lightsBeacon.visible = this.sabotage.type === 'lights';
+    this.station.sabotageOverlays.reactorBeacon.visible = this.sabotage.type === 'reactor';
+  }
+
+  private computePrompts(p: CrewActor): ProximityPrompt {
+    let nearestTask = null;
+    if (p.role === 'crewmate' && p.alive) {
+      let bestD = 3.2;
+      for (const t of TASK_STATIONS) {
+        if (p.assignedTaskIds.includes(t.id) && !p.completedTaskIds.includes(t.id)) {
+          const d = Math.hypot(t.x - p.x, t.z - p.z);
+          if (d < bestD) {
+            bestD = d;
+            nearestTask = t;
+          }
+        }
+      }
+    }
+
+    let nearestBody: DeadBody | null = null;
+    if (p.alive) {
+      let bestD = 4.2;
+      for (const b of this.bodies) {
+        if (b.reported) continue;
+        const d = Math.hypot(b.x - p.x, b.z - p.z);
+        if (d < bestD && hasLineOfSight(p.x, p.z, b.x, b.z)) {
+          bestD = d;
+          nearestBody = b;
+        }
+      }
+    }
+
+    let nearestVictim: CrewActor | null = null;
+    if (p.alive && p.role === 'impostor') {
+      let bestD = 3.0;
+      for (const other of this.actors) {
+        if (!other.alive || other.role === 'impostor' || other.inVent) continue;
+        const d = Math.hypot(other.x - p.x, other.z - p.z);
+        if (d < bestD && hasLineOfSight(p.x, p.z, other.x, other.z)) {
+          bestD = d;
+          nearestVictim = other;
+        }
+      }
+    }
+
+    let nearestVent: VentNode | null = null;
+    if (p.alive && p.role === 'impostor') {
+      let bestD = 2.8;
+      for (const v of VENTS) {
+        const d = Math.hypot(v.x - p.x, v.z - p.z);
+        if (d < bestD) {
+          bestD = d;
+          nearestVent = v;
+        }
+      }
+    }
+
+    const distToTable = Math.hypot(
+      p.x - EMERGENCY_BUTTON_POS.x,
+      p.z - EMERGENCY_BUTTON_POS.z
+    );
+    const nearEmergencyButton = p.alive && distToTable < EMERGENCY_BUTTON_POS.radius;
+
+    let nearSabotageFix: SabotageType = null;
+    if (p.alive && this.sabotage.type) {
+      const targetPanel = SABOTAGE_FIX_PANELS[this.sabotage.type];
+      if (Math.hypot(p.x - targetPanel.x, p.z - targetPanel.z) < 3.4) {
+        nearSabotageFix = this.sabotage.type;
+      }
+    }
+
+    return {
+      nearestTask,
+      nearestBody,
+      nearestVictim,
+      nearestVent,
+      nearEmergencyButton,
+      nearSabotageFix,
+    };
+  }
+
+  private updatePlayerMovement(dt: number) {
+    const p = this.getPlayer();
+    if (!p || p.inVent) return;
+
+    let ix = this.joystickMove.x;
+    let iz = this.joystickMove.y;
+
+    if (this.keys['KeyW'] || this.keys['ArrowUp']) iz -= 1;
+    if (this.keys['KeyS'] || this.keys['ArrowDown']) iz += 1;
+    if (this.keys['KeyA'] || this.keys['ArrowLeft']) ix -= 1;
+    if (this.keys['KeyD'] || this.keys['ArrowRight']) ix += 1;
+
+    // Camera keyboard rotation backup (Q/Z or Left/Right? Let's keep Q for Sabotage, use J/L or mouse drag!)
+    if (this.keys['KeyQ'] && p.role !== 'impostor') this.camYaw += dt * 2.0;
+
+    const len = Math.hypot(ix, iz);
+    if (len > 0.05) {
+      const nx = ix / Math.max(1, len);
+      const nz = iz / Math.max(1, len);
+
+      // Camera-relative movement on XZ plane
+      const forwardX = -Math.sin(this.camYaw);
+      const forwardZ = -Math.cos(this.camYaw);
+      const rightX = Math.cos(this.camYaw);
+      const rightZ = -Math.sin(this.camYaw);
+
+      const worldX = rightX * nx + forwardX * -nz;
+      const worldZ = rightZ * nx + forwardZ * -nz;
+
+      const moveSpeed = p.alive ? p.speed : p.speed * 1.25;
+      const nextX = p.x + worldX * moveSpeed * dt;
+      const nextZ = p.z + worldZ * moveSpeed * dt;
+
+      if (p.alive) {
+        const resolved = resolveWallCollisions(nextX, nextZ, 0.45);
+        p.x = resolved.x;
+        p.z = resolved.z;
+      } else {
+        // Ghost mode: fly freely inside station bounds
+        p.x = THREE.MathUtils.clamp(nextX, -35, 34);
+        p.z = THREE.MathUtils.clamp(nextZ, -22, 25);
+      }
+
+      const targetRot = Math.atan2(worldX, worldZ);
+      let diff = targetRot - p.rotationY;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      p.rotationY += diff * Math.min(1, dt * 14);
+      p.walkPhase += dt * 12;
+
+      if (p.alive) {
+        this.footstepAccum += dt;
+        if (this.footstepAccum > 0.34) {
+          this.footstepAccum = 0;
+          soundEngine.playFootstep();
+        }
+      }
+
+      const room = getRoomAt(p.x, p.z);
+      p.currentRoom = room.id;
+      p.currentRoomName = room.name;
+    } else {
+      // Gently decay walk cycle to neutral stance
+      p.walkPhase = Math.round(p.walkPhase / Math.PI) * Math.PI;
+    }
+  }
+
+  private updateActorVisuals(dt: number) {
+    const player = this.getPlayer();
+    const isLightsOut = this.sabotage.type === 'lights';
+    const playerSeesFar = !isLightsOut || player?.role === 'impostor' || !player?.alive;
+
+    for (const actor of this.actors) {
+      const rig = this.actorRigs.get(actor.id);
+      if (!rig) continue;
+
+      if (!actor.alive) {
+        // Ghosts visible only if player is also dead
+        rig.group.visible = player ? !player.alive && actor.isPlayer : false;
+        rig.group.position.set(actor.x, 0.45 + Math.sin(this.elapsedTime * 3) * 0.12, actor.z);
+        rig.group.rotation.y = actor.rotationY;
+        continue;
+      }
+
+      if (actor.inVent) {
+        rig.group.visible = false;
+        continue;
+      }
+
+      // Visibility during Lights Out sabotage (crewmates have tight vision radius)
+      if (!actor.isPlayer && player && !playerSeesFar) {
+        const dist = Math.hypot(actor.x - player.x, actor.z - player.z);
+        const los = hasLineOfSight(player.x, player.z, actor.x, actor.z);
+        rig.group.visible = dist < 7.2 && los;
+      } else {
+        rig.group.visible = true;
+      }
+
+      rig.group.position.x = THREE.MathUtils.damp(rig.group.position.x, actor.x, 22, dt);
+      rig.group.position.z = THREE.MathUtils.damp(rig.group.position.z, actor.z, 22, dt);
+      rig.group.rotation.y = actor.rotationY;
+
+      // Articulated stride animation
+      const stride = Math.sin(actor.walkPhase) * 0.55;
+      rig.leftLeg.rotation.x = stride;
+      rig.rightLeg.rotation.x = -stride;
+      rig.bodyGroup.position.y = Math.abs(Math.sin(actor.walkPhase)) * 0.06;
+    }
+  }
+
+  private updateLightingAndProps(dt: number) {
+    // Rotate reactor containment rings
+    this.station.reactorRings.forEach((ring, i) => {
+      ring.rotation.z += dt * (0.8 + i * 0.4);
+      ring.rotation.y += dt * (0.5 - i * 0.25);
+    });
+    if (this.station.medScanRing) {
+      this.station.medScanRing.position.y = 0.25 + Math.sin(this.elapsedTime * 3) * 0.12;
+    }
+    this.station.starField.rotation.y += dt * 0.006;
+
+    const p = this.getPlayer();
+    const isLightsOut = this.sabotage.type === 'lights';
+    const isReactor = this.sabotage.type === 'reactor';
+    const lightsDimFactor =
+      isLightsOut && p?.role === 'crewmate' && p?.alive ? 0.14 : 1.0;
+
+    // Smooth room light & fog response
+    const targetFog = isLightsOut && p?.role === 'crewmate' && p?.alive ? 0.095 : 0.015;
+    this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFog, 5, dt);
+
+    const targetKey = isLightsOut && p?.role === 'crewmate' && p?.alive ? 0.22 : 1.35;
+    this.keyLight.intensity = THREE.MathUtils.damp(this.keyLight.intensity, targetKey, 5, dt);
+
+    const pulseRed = isReactor ? 0.5 + 0.5 * Math.sin(this.elapsedTime * 7) : 0;
+    for (const light of this.station.roomLights) {
+      light.intensity = THREE.MathUtils.damp(
+        light.intensity,
+        14 * lightsDimFactor,
+        6,
+        dt
+      );
+      if (isReactor) {
+        light.color.setRGB(1.0, 0.25 + 0.6 * (1 - pulseRed), 0.25 + 0.6 * (1 - pulseRed));
+      } else {
+        light.color.setHex(0xdbeafe);
+      }
+    }
+  }
+
+  private updateCamera(dt: number) {
+    if (this.phase === 'lobby') {
+      // Orbit showcase around lobby preview character & Cafeteria
+      const t = this.elapsedTime * 0.28;
+      const rx = Math.sin(t) * 8.5;
+      const rz = 5.2 + Math.cos(t) * 6.5;
+      this.camera.position.set(rx, 4.2, rz);
+      this.camera.lookAt(0, 1.1, 4.4);
+      if (this.lobbyPreviewRig) {
+        this.lobbyPreviewRig.group.rotation.y = Math.sin(t * 0.7) * 0.5;
+      }
+      return;
+    }
+
+    const p = this.getPlayer();
+    if (!p) return;
+
+    _camTarget.set(p.x, 1.35, p.z);
+
+    const horizDist = Math.cos(this.camPitch) * this.camDist;
+    const vertDist = Math.sin(this.camPitch) * this.camDist;
+
+    let rawX = p.x + Math.sin(this.camYaw) * horizDist;
+    let rawZ = p.z + Math.cos(this.camYaw) * horizDist;
+
+    // Prevent camera from clipping behind walls
+    const clamped = clampCameraToWalls(p.x, p.z, rawX, rawZ, 0.6);
+    rawX = clamped.x;
+    rawZ = clamped.z;
+
+    _desiredCamPos.set(rawX, Math.max(1.5, 1.35 + vertDist), rawZ);
+
+    this.currentCamPos.x = THREE.MathUtils.damp(this.currentCamPos.x, _desiredCamPos.x, 14, dt);
+    this.currentCamPos.y = THREE.MathUtils.damp(this.currentCamPos.y, _desiredCamPos.y, 14, dt);
+    this.currentCamPos.z = THREE.MathUtils.damp(this.currentCamPos.z, _desiredCamPos.z, 14, dt);
+
+    this.camera.position.copy(this.currentCamPos);
+    this.camera.lookAt(_camTarget);
+  }
+
+  private tick = () => {
+    if (this.disposed) return;
+
+    const dt = Math.min(0.05, this.clock.getDelta());
+    this.elapsedTime += dt;
+
+    if (this.phase === 'playing') {
+      const p = this.getPlayer();
+      if (p && p.killCooldown > 0) {
+        p.killCooldown = Math.max(0, p.killCooldown - dt);
+      }
+      if (this.emergencyCooldown > 0) {
+        this.emergencyCooldown = Math.max(0, this.emergencyCooldown - dt);
+      }
+      if (this.sabotageCooldown > 0 && !this.sabotage.type) {
+        this.sabotageCooldown = Math.max(0, this.sabotageCooldown - dt);
+      }
+
+      if (this.sabotage.type === 'reactor') {
+        this.sabotage.timer = Math.max(0, this.sabotage.timer - dt);
+        this.sabotagePulseAccum += dt;
+        if (this.sabotagePulseAccum > 1.3) {
+          this.sabotagePulseAccum = 0;
+          soundEngine.playSabotagePulse();
+        }
+        if (this.sabotage.timer <= 0) {
+          this.checkWinConditions();
+        }
+      }
+
+      this.updatePlayerMovement(dt);
+
+      updateAiBots(
+        dt,
+        this.elapsedTime,
+        this.actors,
+        this.bodies,
+        this.sabotage,
+        this.sabotageCooldown,
+        {
+          onKill: (killer, victim) => this.executeKill(killer, victim),
+          onReportBody: (reporter, body) => this.triggerMeeting('body', reporter, body),
+          onTriggerSabotage: (type) => this.triggerSabotage(type),
+          onFixSabotage: (fixer) => this.fixSabotage(fixer),
+          onBotTaskDone: () => {
+            this.recomputeTaskProgress();
+            this.checkWinConditions();
+          },
+        }
+      );
+
+      this.updateActorVisuals(dt);
+
+      this.hudEmitAccum += dt;
+      if (this.hudEmitAccum >= 0.08) {
+        this.hudEmitAccum = 0;
+        this.emitHud();
+      }
+    }
+
+    this.updateLightingAndProps(dt);
+    this.updateCamera(dt);
+
+    this.renderer.render(this.scene, this.camera);
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private afterDraw(cb: () => void) {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  public emitHud() {
+    const p = this.getPlayer();
+    const prompts: ProximityPrompt = p
+      ? this.computePrompts(p)
+      : {
+          nearestTask: null,
+          nearestBody: null,
+          nearestVictim: null,
+          nearestVent: null,
+          nearEmergencyButton: false,
+          nearSabotageFix: null,
+        };
+
+    const playerTasks = p
+      ? p.assignedTaskIds.map((id) => {
+          const st = TASK_STATIONS.find((t) => t.id === id);
+          return {
+            id,
+            title: st?.title ?? id,
+            roomName: st?.roomName ?? '',
+            done: p.completedTaskIds.includes(id),
+          };
+        })
+      : [];
+
+    this.callbacks.onHudUpdate({
+      phase: this.phase,
+      playerRole: p?.role ?? 'crewmate',
+      playerAlive: p?.alive ?? true,
+      playerInVent: p?.inVent ?? false,
+      playerRoomName: p?.currentRoomName ?? 'Cafeteria',
+      playerPos: {
+        x: p?.x ?? 0,
+        z: p?.z ?? 0,
+        rotY: p?.rotationY ?? 0,
+      },
+      killCooldown: p?.killCooldown ?? 0,
+      emergencyCooldown: this.emergencyCooldown,
+      tasksCompleted: this.totalTasksCompleted,
+      tasksTotal: this.totalTasksTarget,
+      playerTasks,
+      sabotage: { ...this.sabotage },
+      sabotageCooldown: this.sabotageCooldown,
+      prompts,
+      actorsSummary: this.actors.map((a) => ({
+        id: a.id,
+        name: a.name,
+        color: a.color,
+        alive: a.alive,
+        role: a.role,
+        isPlayer: a.isPlayer,
+      })),
+      bodiesCount: this.bodies.filter((b) => !b.reported).length,
+      winner: this.winner,
+      winReason: this.winReason,
+    });
+  }
+
+  private handleResize() {
+    if (this.disposed) return;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+    );
+  }
+
+  private handleKeyDown(e: KeyboardEvent) {
+    // Ignore shortcuts while typing in chat input
+    const tag = (e.target as HTMLElement)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    this.keys[e.code] = true;
+    if (this.phase !== 'playing') return;
+
+    if (e.code === 'KeyE') {
+      this.playerUseNearest();
+    } else if (e.code === 'KeyR') {
+      this.playerReportNearestBody();
+    } else if (e.code === 'KeyF') {
+      this.playerKillNearest();
+    } else if (e.code === 'KeyV') {
+      this.playerToggleOrCycleVent();
+    } else if (e.code === 'KeyM') {
+      this.playerCallEmergencyMeeting();
+    }
+  }
+
+  private handleKeyUp(e: KeyboardEvent) {
+    this.keys[e.code] = false;
+  }
+
+  private handlePointerDown(e: PointerEvent) {
+    if (this.phase !== 'playing') return;
+    this.isDragging = true;
+    this.lastPointer = { x: e.clientX, y: e.clientY };
+  }
+
+  private handlePointerMove(e: PointerEvent) {
+    if (!this.isDragging || this.phase !== 'playing') return;
+    const dx = e.clientX - this.lastPointer.x;
+    const dy = e.clientY - this.lastPointer.y;
+    this.lastPointer = { x: e.clientX, y: e.clientY };
+
+    this.camYaw -= dx * 0.0065;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.005, 0.22, 1.15);
+  }
+
+  private handlePointerUp() {
+    this.isDragging = false;
+  }
+
+  private handleWheel(e: WheelEvent) {
+    if (this.phase !== 'playing') return;
+    this.camDist = THREE.MathUtils.clamp(this.camDist + e.deltaY * 0.004, 3.6, 11.5);
+  }
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+
+    window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.onPointerDownBound);
+    window.removeEventListener('pointermove', this.onPointerMoveBound);
+    window.removeEventListener('pointerup', this.onPointerUpBound);
+    dom.removeEventListener('wheel', this.onWheelBound);
+
+    this.textures.dispose();
+    this.renderer.dispose();
+    if (dom.parentElement === this.container) {
+      this.container.removeChild(dom);
+    }
+  }
+}

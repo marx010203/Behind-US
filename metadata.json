@@ -1,0 +1,6 @@
+{
+  "name": "Orbit Breach",
+  "description": "3D third-person social deduction game aboard an orbital research station. Complete tasks, uncover the impostor, or sabotage from the shadows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

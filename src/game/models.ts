@@ -1,0 +1,614 @@
+import * as THREE from 'three';
+import {
+  EMERGENCY_BUTTON_POS,
+  ROOM_ZONES,
+  SABOTAGE_FIX_PANELS,
+  STATION_WALLS,
+  TASK_STATIONS,
+  VENTS,
+} from './mapData';
+import { ProceduralTextures } from './textures';
+import { SuitColor } from './types';
+
+export interface CrewmateRig {
+  group: THREE.Group;
+  bodyGroup: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  visorMesh: THREE.Mesh;
+  ringMesh: THREE.Mesh;
+  shadowMesh: THREE.Mesh;
+}
+
+// Composite 7-part procedural Among-Us-inspired 3D space-suit character
+// Grounded at bottom-center (y = 0)
+export function createCrewmateMesh(
+  suit: SuitColor,
+  shadowTexture: THREE.Texture,
+  isSoftwareGl: boolean
+): CrewmateRig {
+  const group = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  group.add(bodyGroup);
+
+  const suitMat = new THREE.MeshStandardMaterial({
+    color: suit.num,
+    roughness: 0.42,
+    metalness: 0.08,
+  });
+
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.25,
+    metalness: 0.78,
+  });
+
+  const packMat = new THREE.MeshStandardMaterial({
+    color: suit.num,
+    roughness: 0.55,
+    metalness: 0.12,
+  });
+  packMat.color.multiplyScalar(0.84);
+
+  const visorMat = new THREE.MeshPhysicalMaterial({
+    color: suit.visorTint,
+    roughness: 0.08,
+    metalness: 0.15,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    emissive: suit.visorTint,
+    emissiveIntensity: 0.14,
+  });
+
+  // 1. Primary Silhouette: LatheGeometry rounded bean torso (grounded above legs)
+  const profilePoints = [
+    new THREE.Vector2(0.0, 0.34),
+    new THREE.Vector2(0.32, 0.36),
+    new THREE.Vector2(0.41, 0.55),
+    new THREE.Vector2(0.43, 0.95),
+    new THREE.Vector2(0.40, 1.32),
+    new THREE.Vector2(0.30, 1.56),
+    new THREE.Vector2(0.14, 1.68),
+    new THREE.Vector2(0.0, 1.71),
+  ];
+  const torsoGeo = new THREE.LatheGeometry(profilePoints, 24);
+  torsoGeo.scale(1.0, 1.0, 0.88);
+  const torsoMesh = new THREE.Mesh(torsoGeo, suitMat);
+  torsoMesh.castShadow = !isSoftwareGl;
+  torsoMesh.receiveShadow = true;
+  bodyGroup.add(torsoMesh);
+
+  // 2. Visor Bezel Frame (Dark Metallic Rim)
+  const bezelGeo = new THREE.BoxGeometry(0.56, 0.33, 0.22);
+  const bezelMesh = new THREE.Mesh(bezelGeo, trimMat);
+  bezelMesh.position.set(0, 1.24, 0.29);
+  bodyGroup.add(bezelMesh);
+
+  // 3. Curved Glossy Visor Glass
+  const visorGeo = new THREE.CapsuleGeometry(0.13, 0.30, 8, 16);
+  visorGeo.rotateZ(Math.PI / 2);
+  visorGeo.scale(1.0, 1.0, 0.65);
+  const visorMesh = new THREE.Mesh(visorGeo, visorMat);
+  visorMesh.position.set(0, 1.24, 0.36);
+  bodyGroup.add(visorMesh);
+
+  // 4. Dual-Cylinder Oxygen Backpack Assembly (Back -Z)
+  const packGeo = new THREE.BoxGeometry(0.48, 0.68, 0.24);
+  const packMesh = new THREE.Mesh(packGeo, packMat);
+  packMesh.position.set(0, 0.92, -0.39);
+  packMesh.castShadow = !isSoftwareGl;
+  bodyGroup.add(packMesh);
+
+  const tankCapGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.1, 14);
+  const capL = new THREE.Mesh(tankCapGeo, trimMat);
+  capL.position.set(-0.12, 1.30, -0.39);
+  const capR = new THREE.Mesh(tankCapGeo, trimMat);
+  capR.position.set(0.12, 1.30, -0.39);
+  bodyGroup.add(capL, capR);
+
+  // 5. Helmet Dorsal Crest / Comms Antenna
+  const crestGeo = new THREE.BoxGeometry(0.09, 0.08, 0.28);
+  const crestMesh = new THREE.Mesh(crestGeo, trimMat);
+  crestMesh.position.set(0, 1.71, -0.02);
+  bodyGroup.add(crestMesh);
+
+  // 6 & 7. Left & Right Articulated Legs + Dark Boots
+  const makeLeg = (sideX: number) => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(sideX, 0.42, 0);
+
+    const thighGeo = new THREE.CylinderGeometry(0.135, 0.125, 0.34, 14);
+    const thigh = new THREE.Mesh(thighGeo, suitMat);
+    thigh.position.set(0, -0.17, 0);
+    thigh.castShadow = !isSoftwareGl;
+    legPivot.add(thigh);
+
+    const bootGeo = new THREE.BoxGeometry(0.24, 0.14, 0.32);
+    const boot = new THREE.Mesh(bootGeo, trimMat);
+    boot.position.set(0, -0.35, 0.04);
+    boot.castShadow = !isSoftwareGl;
+    legPivot.add(boot);
+
+    return legPivot;
+  };
+
+  const leftLeg = makeLeg(-0.17);
+  const rightLeg = makeLeg(0.17);
+  bodyGroup.add(leftLeg, rightLeg);
+
+  // 8. Selection / Role Ring (subtle floor ring)
+  const ringGeo = new THREE.RingGeometry(0.48, 0.56, 32);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: suit.num,
+    transparent: true,
+    opacity: 0.45,
+    side: THREE.DoubleSide,
+  });
+  const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+  ringMesh.position.y = 0.025;
+  group.add(ringMesh);
+
+  // 9. Soft Contact Shadow Grounding Disc
+  const shadGeo = new THREE.PlaneGeometry(1.3, 1.3);
+  shadGeo.rotateX(-Math.PI / 2);
+  const shadMat = new THREE.MeshBasicMaterial({
+    map: shadowTexture,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.65,
+  });
+  const shadowMesh = new THREE.Mesh(shadGeo, shadMat);
+  shadowMesh.position.y = 0.015;
+  group.add(shadowMesh);
+
+  return {
+    group,
+    bodyGroup,
+    leftLeg,
+    rightLeg,
+    visorMesh,
+    ringMesh,
+    shadowMesh,
+  };
+}
+
+// Composite 5-part Dead Body with classic severed lower suit & protruding bone
+export function createDeadBodyMesh(
+  suit: SuitColor,
+  shadowTexture: THREE.Texture
+): THREE.Group {
+  const group = new THREE.Group();
+
+  const suitMat = new THREE.MeshStandardMaterial({
+    color: suit.num,
+    roughness: 0.45,
+    metalness: 0.08,
+  });
+  const darkMeatMat = new THREE.MeshStandardMaterial({
+    color: 0x7f1d1d,
+    roughness: 0.7,
+    metalness: 0.0,
+  });
+  const boneMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    roughness: 0.35,
+    metalness: 0.02,
+  });
+  const bootMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.3,
+    metalness: 0.75,
+  });
+
+  // Lower severed torso lying slightly tilted
+  const halfGeo = new THREE.CylinderGeometry(0.41, 0.36, 0.55, 18);
+  const halfMesh = new THREE.Mesh(halfGeo, suitMat);
+  halfMesh.position.set(0, 0.38, 0);
+  halfMesh.rotation.z = 0.12;
+  group.add(halfMesh);
+
+  // Dark severed top cap
+  const meatGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.06, 18);
+  const meatMesh = new THREE.Mesh(meatGeo, darkMeatMat);
+  meatMesh.position.set(-0.03, 0.65, 0);
+  meatMesh.rotation.z = 0.12;
+  group.add(meatMesh);
+
+  // Protruding bone shaft + dual condyle spheres
+  const boneShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.44, 12), boneMat);
+  boneShaft.position.set(-0.05, 0.84, 0);
+  boneShaft.rotation.z = 0.12;
+  group.add(boneShaft);
+
+  const knobGeo = new THREE.SphereGeometry(0.11, 12, 12);
+  const knobA = new THREE.Mesh(knobGeo, boneMat);
+  knobA.position.set(-0.08, 1.04, 0.07);
+  const knobB = new THREE.Mesh(knobGeo, boneMat);
+  knobB.position.set(-0.08, 1.04, -0.07);
+  group.add(knobA, knobB);
+
+  // Legs
+  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.32), bootMat);
+  legL.position.set(-0.16, 0.08, 0.05);
+  const legR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.32), bootMat);
+  legR.position.set(0.16, 0.08, 0.05);
+  group.add(legL, legR);
+
+  // Contact shadow
+  const shad = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.5, 1.5),
+    new THREE.MeshBasicMaterial({
+      map: shadowTexture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.75,
+    })
+  );
+  shad.rotation.x = -Math.PI / 2;
+  shad.position.y = 0.015;
+  group.add(shad);
+
+  return group;
+}
+
+export interface StationSceneObjects {
+  stationGroup: THREE.Group;
+  roomLights: THREE.PointLight[];
+  taskBeaconMeshes: Map<string, THREE.Mesh>;
+  reactorRings: THREE.Mesh[];
+  medScanRing: THREE.Mesh | null;
+  sabotageOverlays: {
+    lightsBeacon: THREE.Mesh;
+    reactorBeacon: THREE.Mesh;
+  };
+  starField: THREE.Points;
+}
+
+export function buildStationScene(
+  textures: ProceduralTextures,
+  isSoftwareGl: boolean
+): StationSceneObjects {
+  const stationGroup = new THREE.Group();
+  const roomLights: THREE.PointLight[] = [];
+  const taskBeaconMeshes = new Map<string, THREE.Mesh>();
+  const reactorRings: THREE.Mesh[] = [];
+  let medScanRing: THREE.Mesh | null = null;
+
+  // 1. Exterior Deep-Space Starfield
+  const starCount = 1200;
+  const starPos = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const r = 65 + Math.random() * 85;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    starPos[i * 3 + 1] = r * Math.cos(phi);
+    starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const starMat = new THREE.PointsMaterial({
+    color: 0xe2e8f0,
+    size: 0.55,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const starField = new THREE.Points(starGeo, starMat);
+  stationGroup.add(starField);
+
+  // 2. Walkable Room & Corridor Floors
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: textures.deckFloor,
+    roughness: 0.62,
+    metalness: 0.25,
+  });
+
+  for (const zone of ROOM_ZONES) {
+    const w = zone.maxX - zone.minX;
+    const d = zone.maxZ - zone.minZ;
+    const floorGeo = new THREE.PlaneGeometry(w, d);
+    floorGeo.rotateX(-Math.PI / 2);
+
+    // Clone UV scaling proportionally so tiles stay crisp everywhere
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.position.set((zone.minX + zone.maxX) / 2, 0, (zone.minZ + zone.maxZ) / 2);
+    floor.receiveShadow = true;
+    stationGroup.add(floor);
+
+    if (!zone.isHallway) {
+      // Room perimeter floor accent strip (offset +0.02 Y to prevent Z-fighting)
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: zone.accentColor,
+        emissive: zone.accentColor,
+        emissiveIntensity: 0.25,
+        roughness: 0.4,
+        metalness: 0.5,
+      });
+      const borderT = 0.14;
+      const topStrip = new THREE.Mesh(new THREE.BoxGeometry(w - 0.8, 0.03, borderT), trimMat);
+      topStrip.position.set((zone.minX + zone.maxX) / 2, 0.02, zone.minZ + 0.4);
+      const botStrip = new THREE.Mesh(new THREE.BoxGeometry(w - 0.8, 0.03, borderT), trimMat);
+      botStrip.position.set((zone.minX + zone.maxX) / 2, 0.02, zone.maxZ - 0.4);
+      stationGroup.add(topStrip, botStrip);
+
+      // Dedicated warm/cool interior PointLight per major room
+      const light = new THREE.PointLight(0xdbeafe, 14, 24, 1.5);
+      light.position.set((zone.minX + zone.maxX) / 2, 3.2, (zone.minZ + zone.maxZ) / 2);
+      stationGroup.add(light);
+      roomLights.push(light);
+    }
+  }
+
+  // 3. Station Bulkhead Walls
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: textures.bulkheadWall,
+    roughness: 0.48,
+    metalness: 0.42,
+  });
+
+  const capMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.35,
+    metalness: 0.72,
+  });
+
+  for (const w of STATION_WALLS) {
+    const width = w.maxX - w.minX;
+    const depth = w.maxZ - w.minZ;
+    const height = w.height ?? 3.6;
+
+    // Skip interior props (handled below with custom composite models)
+    if (height < 2.2 || (w.minX === -31.2 && w.maxX === -28.8)) continue;
+
+    const wallGeo = new THREE.BoxGeometry(width, height, depth);
+    const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+    wallMesh.position.set((w.minX + w.maxX) / 2, height / 2, (w.minZ + w.maxZ) / 2);
+    wallMesh.castShadow = !isSoftwareGl;
+    wallMesh.receiveShadow = true;
+    stationGroup.add(wallMesh);
+
+    // Top dark metallic parapet cap for architectural depth
+    const capMesh = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.14, depth + 0.06), capMat);
+    capMesh.position.set((w.minX + w.maxX) / 2, height + 0.07, (w.minZ + w.maxZ) / 2);
+    stationGroup.add(capMesh);
+  }
+
+  // 4. Cafeteria Central Meeting Table & Emergency Button (Composite 5-Part)
+  const tableGroup = new THREE.Group();
+  tableGroup.position.set(EMERGENCY_BUTTON_POS.x, 0, EMERGENCY_BUTTON_POS.z);
+
+  const pedMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.7 });
+  const topMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.28, metalness: 0.45 });
+  const tableBase = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 0.85, 8), pedMat);
+  tableBase.position.y = 0.425;
+  tableBase.castShadow = !isSoftwareGl;
+  tableGroup.add(tableBase);
+
+  const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 2.55, 0.22, 8), topMat);
+  tableTop.position.y = 0.96;
+  tableTop.castShadow = !isSoftwareGl;
+  tableTop.receiveShadow = true;
+  tableGroup.add(tableTop);
+
+  // Hazard collar around emergency housing
+  const collarMat = new THREE.MeshStandardMaterial({ map: textures.hazardTrim, roughness: 0.5, metalness: 0.2 });
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.72, 0.14, 16), collarMat);
+  collar.position.y = 1.12;
+  tableGroup.add(collar);
+
+  // Glowing Red Emergency Button
+  const btnMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xdc2626,
+    emissiveIntensity: 0.65,
+    roughness: 0.25,
+    metalness: 0.2,
+  });
+  const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.4, 0.18, 20), btnMat);
+  btn.position.y = 1.24;
+  tableGroup.add(btn);
+
+  // Protective glass cover
+  const glassDome = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.54, 0.54, 0.34, 16),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.32,
+      roughness: 0.08,
+      clearcoat: 1.0,
+      depthWrite: false,
+    })
+  );
+  glassDome.position.y = 1.32;
+  tableGroup.add(glassDome);
+  stationGroup.add(tableGroup);
+
+  // 5. Reactor Twin Containment Core (Composite Animated Assembly)
+  const reactorGroup = new THREE.Group();
+  reactorGroup.position.set(-30, 0, 0);
+  const coreCol = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.85, 0.95, 3.6, 20),
+    new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.2,
+      metalness: 0.85,
+    })
+  );
+  coreCol.position.y = 1.8;
+  reactorGroup.add(coreCol);
+
+  const energyMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 1.4,
+    roughness: 0.15,
+    metalness: 0.1,
+  });
+  const energyRod = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 3.4, 16), energyMat);
+  energyRod.position.y = 1.8;
+  reactorGroup.add(energyRod);
+
+  for (let i = 0; i < 3; i++) {
+    const torus = new THREE.Mesh(
+      new THREE.TorusGeometry(1.18, 0.09, 10, 28),
+      new THREE.MeshStandardMaterial({
+        color: 0x22d3ee,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 0.9,
+        roughness: 0.2,
+        metalness: 0.8,
+      })
+    );
+    torus.position.y = 0.9 + i * 0.95;
+    torus.rotation.x = Math.PI / 2 + (i - 1) * 0.25;
+    reactorGroup.add(torus);
+    reactorRings.push(torus);
+  }
+  stationGroup.add(reactorGroup);
+
+  // 6. Storage Cargo Crates Cluster
+  const crateGroup = new THREE.Group();
+  crateGroup.position.set(0, 0, 19);
+  const crateMatA = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.72, metalness: 0.18 });
+  const crateMatB = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.65 });
+  const c1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.3, 1.5), crateMatA);
+  c1.position.set(-0.6, 0.65, -0.4);
+  c1.castShadow = !isSoftwareGl;
+  const c2 = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.6, 1.3), crateMatB);
+  c2.position.set(0.65, 0.8, 0.35);
+  c2.castShadow = !isSoftwareGl;
+  const c3 = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 1.0), crateMatA);
+  c3.position.set(-0.4, 1.7, -0.35);
+  crateGroup.add(c1, c2, c3);
+  stationGroup.add(crateGroup);
+
+  // 7. MedBay Bio-Scan Platform
+  const scanGroup = new THREE.Group();
+  scanGroup.position.set(-19.5, 0, -8.5);
+  const padMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.3, 1.45, 0.14, 24),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.3, metalness: 0.75 })
+  );
+  padMesh.position.y = 0.07;
+  scanGroup.add(padMesh);
+
+  const ringScan = new THREE.Mesh(
+    new THREE.TorusGeometry(1.15, 0.05, 8, 32),
+    new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.1,
+      roughness: 0.2,
+    })
+  );
+  ringScan.rotation.x = Math.PI / 2;
+  ringScan.position.y = 0.22;
+  scanGroup.add(ringScan);
+  medScanRing = ringScan;
+  stationGroup.add(scanGroup);
+
+  // 8. Interactive Task Consoles & Floor Beacons
+  const consoleFrameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.75 });
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.8,
+    roughness: 0.15,
+  });
+
+  for (const t of TASK_STATIONS) {
+    const tGroup = new THREE.Group();
+    tGroup.position.set(t.x, 0, t.z);
+    tGroup.rotation.y = t.facingY;
+
+    if (t.kind !== 'medscan') {
+      const stand = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 0.55), consoleFrameMat);
+      stand.position.y = 0.625;
+      stand.castShadow = !isSoftwareGl;
+      tGroup.add(stand);
+
+      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.48, 0.08), screenMat);
+      screen.position.set(0, 1.08, 0.27);
+      screen.rotation.x = -0.35;
+      tGroup.add(screen);
+    }
+
+    // Subtle holographic task ring indicator (visible when task is assigned to player)
+    const beacon = new THREE.Mesh(
+      new THREE.RingGeometry(0.75, 0.92, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.75,
+        side: THREE.DoubleSide,
+      })
+    );
+    beacon.rotation.x = -Math.PI / 2;
+    beacon.position.y = 0.03;
+    beacon.visible = false;
+    tGroup.add(beacon);
+    taskBeaconMeshes.set(t.id, beacon);
+
+    stationGroup.add(tGroup);
+  }
+
+  // 9. Floor Vents (Composite Grated Hatches)
+  const ventFrameMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.8 });
+  const ventSlatsMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.8, metalness: 0.3 });
+  for (const v of VENTS) {
+    const vGroup = new THREE.Group();
+    vGroup.position.set(v.x, 0.025, v.z);
+
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.05, 1.05), ventFrameMat);
+    vGroup.add(frame);
+
+    for (let s = -0.36; s <= 0.37; s += 0.18) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.06, 0.08), ventSlatsMat);
+      slat.position.z = s;
+      vGroup.add(slat);
+    }
+    stationGroup.add(vGroup);
+  }
+
+  // 10. Sabotage Fix Panels (Electrical Lights Breaker + Reactor Override)
+  const makeFixBeacon = (x: number, z: number, color: number) => {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1.15, 24),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.04, z);
+    ring.visible = false;
+    stationGroup.add(ring);
+
+    const panel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.85, 1.3, 0.45),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.3, metalness: 0.8 })
+    );
+    panel.position.set(x, 0.65, z);
+    stationGroup.add(panel);
+
+    return ring;
+  };
+
+  const lightsBeacon = makeFixBeacon(SABOTAGE_FIX_PANELS.lights.x, SABOTAGE_FIX_PANELS.lights.z, 0xf59e0b);
+  const reactorBeacon = makeFixBeacon(SABOTAGE_FIX_PANELS.reactor.x, SABOTAGE_FIX_PANELS.reactor.z, 0xef4444);
+
+  return {
+    stationGroup,
+    roomLights,
+    taskBeaconMeshes,
+    reactorRings,
+    medScanRing,
+    sabotageOverlays: { lightsBeacon, reactorBeacon },
+    starField,
+  };
+}
