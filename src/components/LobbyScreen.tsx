@@ -1,10 +1,11 @@
 import React from 'react';
 import { LobbyConfig, SUIT_COLORS } from '../game/types';
-import { Shield, Skull, Shuffle, Play, FolderSync } from 'lucide-react';
+import { Shield, Skull, Shuffle, Play, FolderSync, Download } from 'lucide-react';
+import { DeltaDiff, formatBytes } from './UpdateModal';
 
 interface LobbyScreenProps {
   config: LobbyConfig;
-  updateAvailable?: boolean;
+  availableUpdate?: DeltaDiff | null;
   onChange: (next: LobbyConfig) => void;
   onStart: () => void;
   onOpenUpdates: () => void;
@@ -12,15 +13,20 @@ interface LobbyScreenProps {
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   config,
-  updateAvailable,
+  availableUpdate,
   onChange,
   onStart,
   onOpenUpdates,
 }) => {
+  const hasUpdate = Boolean(availableUpdate?.hasUpdate);
+  const changedCount = availableUpdate
+    ? availableUpdate.added.length + availableUpdate.modified.length
+    : 0;
+
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-5 md:p-8">
       {/* Top Minimal Header */}
-      <div className="flex items-start justify-between">
+      <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl md:text-4xl font-extrabold tracking-tight text-slate-50">
             Orbit Breach
@@ -34,13 +40,21 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           type="button"
           onClick={onOpenUpdates}
           className={`pointer-events-auto flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
-            updateAvailable
-              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+            hasUpdate
+              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30 shadow-lg'
               : 'border-slate-700 bg-[#0b111e]/95 text-slate-200 hover:border-slate-500'
           }`}
         >
-          <FolderSync className="h-4 w-4 text-cyan-400" />
-          <span>{updateAvailable ? 'Update Ready' : 'Updates'}</span>
+          {hasUpdate ? (
+            <Download className="h-4 w-4 text-emerald-400" />
+          ) : (
+            <FolderSync className="h-4 w-4 text-cyan-400" />
+          )}
+          <span>
+            {hasUpdate && availableUpdate
+              ? `Update Available · ${changedCount} file${changedCount === 1 ? '' : 's'} (${formatBytes(availableUpdate.downloadBytes)})`
+              : 'Updates'}
+          </span>
         </button>
       </div>
 

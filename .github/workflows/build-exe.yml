@@ -22,7 +22,7 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
       - name: Build Vite production bundle
         run: npm run build
@@ -45,14 +45,10 @@ jobs:
 
       - name: Stamp repository into Electron updater defaults
         shell: bash
+        env:
+          GITHUB_REPO: ${{ github.repository }}
         run: |
-          node -e "
-            const fs = require('fs');
-            fs.writeFileSync('electron/updater-defaults.json', JSON.stringify({
-              repo: '${{ github.repository }}',
-              branch: 'updates'
-            }, null, 2));
-          "
+          node -e 'const fs = require("fs"); fs.writeFileSync("electron/updater-defaults.json", JSON.stringify({ repo: process.env.GITHUB_REPO, branch: "updates" }, null, 2));'
 
       - name: Install Electron builder dependencies
         working-directory: electron
@@ -60,6 +56,8 @@ jobs:
 
       - name: Build Windows EXE (Installer & Portable)
         working-directory: electron
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npm run build:win
 
       - name: Upload EXE build artifacts

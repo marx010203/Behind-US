@@ -33,12 +33,16 @@ function readDefaults() {
   try {
     const defPath = path.join(__dirname, 'updater-defaults.json');
     if (fs.existsSync(defPath)) {
-      return JSON.parse(fs.readFileSync(defPath, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(defPath, 'utf8'));
+      return {
+        repo: parsed.repo || 'marx010203/Behind-US',
+        branch: parsed.branch || 'updates',
+      };
     }
   } catch {
     // ignore
   }
-  return { repo: '', branch: 'updates' };
+  return { repo: 'marx010203/Behind-US', branch: 'updates' };
 }
 
 function readConfig() {

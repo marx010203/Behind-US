@@ -4,7 +4,7 @@ import { GameOverModal } from './components/GameOverModal';
 import { LobbyScreen } from './components/LobbyScreen';
 import { MeetingModal } from './components/MeetingModal';
 import { TaskModal } from './components/TaskModal';
-import { UpdateModal } from './components/UpdateModal';
+import { DeltaDiff, UpdateModal } from './components/UpdateModal';
 import { ThirdPersonEngine } from './game/ThirdPersonEngine';
 import { generateAiMeetingChat } from './game/ai';
 import { soundEngine } from './game/audio';
@@ -37,17 +37,30 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
-  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<DeltaDiff | null>(null);
 
   useEffect(() => {
-    if (window.orbitUpdater?.isDesktop) {
-      window.orbitUpdater
+    const updater = window.orbitUpdater;
+    if (!updater?.isDesktop) return;
+
+    const checkQuietly = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      updater
         .checkForUpdates()
         .then((diff) => {
-          if (diff.hasUpdate) setUpdateAvailable(true);
+          setAvailableUpdate(diff.hasUpdate ? diff : null);
         })
         .catch(() => {});
-    }
+    };
+
+    checkQuietly();
+    window.addEventListener('online', checkQuietly);
+    const intervalId = window.setInterval(checkQuietly, 45000);
+
+    return () => {
+      window.removeEventListener('online', checkQuietly);
+      window.clearInterval(intervalId);
+    };
   }, []);
 
   useEffect(() => {
@@ -164,14 +177,19 @@ export default function App() {
       {phase === 'lobby' && (
         <LobbyScreen
           config={lobbyConfig}
-          updateAvailable={updateAvailable}
+          availableUpdate={availableUpdate}
           onChange={handleLobbyConfigChange}
           onStart={handleStartGame}
           onOpenUpdates={() => setUpdatesOpen(true)}
         />
       )}
 
-      {updatesOpen && <UpdateModal onClose={() => setUpdatesOpen(false)} />}
+      {updatesOpen && (
+        <UpdateModal
+          initialDiff={availableUpdate}
+          onClose={() => setUpdatesOpen(false)}
+        />
+      )}
 
       {(phase === 'playing' || phase === 'task_modal') && hud && (
         <GameHUD
