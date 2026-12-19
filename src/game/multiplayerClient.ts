@@ -128,7 +128,12 @@ export interface MultiplayerEvents {
   onMatchStarted?: (world: MpWorldSnapshot) => void;
   onWorldUpdate?: (world: MpWorldSnapshot) => void;
   onReturnedLobby?: (room: MpRoomState) => void;
-  onKilled?: (payload: { victimId: string; killerId: string; shieldBlocked?: boolean }) => void;
+  onKilled?: (payload: {
+    victimId: string;
+    killerId: string;
+    shieldBlocked?: boolean;
+    blockedReason?: 'shield' | 'immortal';
+  }) => void;
   onInspectResult?: (text: string) => void;
   onSabotageStarted?: (payload: { type: SabotageType }) => void;
   onLeft?: () => void;

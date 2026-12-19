@@ -8,136 +8,211 @@ export interface ProceduralTextures {
   dispose: () => void;
 }
 
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function drawHexagon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI / 3) * i - Math.PI / 6;
+    const px = cx + r * Math.cos(a);
+    const py = cy + r * Math.sin(a);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextures {
-  // 1. Realistic brushed-steel spaceship deck plating with recessed seams & rivets
+  // 1. Hexagonal composite metallic deck floor (replaces flat square grid!)
   const floorCanvas = document.createElement('canvas');
   floorCanvas.width = 512;
   floorCanvas.height = 512;
   const fCtx = floorCanvas.getContext('2d')!;
-  fCtx.fillStyle = '#121926';
+
+  const bgGrad = fCtx.createLinearGradient(0, 0, 512, 512);
+  bgGrad.addColorStop(0, '#162030');
+  bgGrad.addColorStop(0.5, '#1d293b');
+  bgGrad.addColorStop(1, '#121a28');
+  fCtx.fillStyle = bgGrad;
   fCtx.fillRect(0, 0, 512, 512);
 
-  const tileSize = 128;
-  for (let y = 0; y < 512; y += tileSize) {
-    for (let x = 0; x < 512; x += tileSize) {
-      const alt = (x / tileSize + y / tileSize) % 2 === 0;
-      const tileGrad = fCtx.createLinearGradient(x, y, x + tileSize, y + tileSize);
-      if (alt) {
-        tileGrad.addColorStop(0, '#293548');
-        tileGrad.addColorStop(0.5, '#212b3d');
-        tileGrad.addColorStop(1, '#1c2536');
-      } else {
-        tileGrad.addColorStop(0, '#222d3f');
-        tileGrad.addColorStop(0.5, '#1b2434');
-        tileGrad.addColorStop(1, '#161e2c');
-      }
-      fCtx.fillStyle = tileGrad;
-      fCtx.fillRect(x + 2, y + 2, tileSize - 4, tileSize - 4);
+  // Subtle brushed metal micro-grain
+  for (let i = 0; i < 640; i++) {
+    const gx = Math.random() * 512;
+    const gy = Math.random() * 512;
+    const gw = 12 + Math.random() * 44;
+    fCtx.fillStyle =
+      Math.random() > 0.5 ? 'rgba(226,232,240,0.032)' : 'rgba(9,13,22,0.08)';
+    fCtx.fillRect(gx, gy, gw, 1.5);
+  }
 
-      // Subtle brushed metallic grain lines
-      fCtx.fillStyle = 'rgba(255, 255, 255, 0.025)';
-      for (let lineY = y + 8; lineY < y + tileSize - 8; lineY += 6) {
-        fCtx.fillRect(x + 8, lineY, tileSize - 16, 1);
-      }
+  // Interlocking hexagonal armor cells
+  const hexR = 44;
+  const dx = hexR * Math.sqrt(3);
+  const dy = hexR * 1.5;
+  for (let row = -1; row < 10; row++) {
+    for (let col = -1; col < 10; col++) {
+      const cx = col * dx + (row % 2 === 0 ? 0 : dx / 2);
+      const cy = row * dy;
+      const g = fCtx.createRadialGradient(cx - 10, cy - 10, 4, cx, cy, hexR);
+      g.addColorStop(0, (row + col) % 3 === 0 ? '#2c3b52' : '#253247');
+      g.addColorStop(0.75, '#1c2638');
+      g.addColorStop(1, '#131b29');
+      drawHexagon(fCtx, cx, cy, hexR - 2.5);
+      fCtx.fillStyle = g;
+      fCtx.fill();
 
-      // Inner bevel highlight & dark recess groove
-      fCtx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-      fCtx.lineWidth = 1.5;
-      fCtx.strokeRect(x + 3.5, y + 3.5, tileSize - 7, tileSize - 7);
+      fCtx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+      fCtx.lineWidth = 1.6;
+      fCtx.stroke();
 
-      fCtx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+      // Inner recessed chamfer ring
+      drawHexagon(fCtx, cx, cy, hexR - 11);
+      fCtx.strokeStyle = 'rgba(10, 15, 28, 0.5)';
       fCtx.lineWidth = 2;
-      fCtx.strokeRect(x + 16, y + 16, tileSize - 32, tileSize - 32);
+      fCtx.stroke();
 
-      // Shaded corner bolts
-      const offsets = [9, tileSize - 9];
-      for (const ox of offsets) {
-        for (const oy of offsets) {
-          fCtx.fillStyle = '#0f172a';
+      // Subtle anti-slip dot embossing inside each hex
+      fCtx.fillStyle = 'rgba(203, 213, 225, 0.14)';
+      for (const ox of [-10, 0, 10]) {
+        for (const oy of [-8, 8]) {
           fCtx.beginPath();
-          fCtx.arc(x + ox, y + oy, 3.2, 0, Math.PI * 2);
+          fCtx.arc(cx + ox, cy + oy, 1.6, 0, Math.PI * 2);
           fCtx.fill();
-          fCtx.fillStyle = '#64748b';
-          fCtx.beginPath();
-          fCtx.arc(x + ox - 0.5, y + oy - 0.5, 1.8, 0, Math.PI * 2);
-          fCtx.fill();
-        }
-      }
-
-      // Raised diamond anti-slip tread pattern
-      fCtx.fillStyle = 'rgba(148, 163, 184, 0.14)';
-      for (let gx = 28; gx <= tileSize - 28; gx += 16) {
-        for (let gy = 28; gy <= tileSize - 28; gy += 16) {
-          fCtx.fillRect(x + gx - 2, y + gy - 1, 4, 2);
         }
       }
     }
   }
 
+  // Soft curved maintenance channel arcs for visual flow
+  fCtx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+  fCtx.lineWidth = 3;
+  fCtx.beginPath();
+  fCtx.arc(256, 256, 210, 0, Math.PI * 2);
+  fCtx.stroke();
+
   const deckFloor = new THREE.CanvasTexture(floorCanvas);
   deckFloor.wrapS = THREE.RepeatWrapping;
   deckFloor.wrapT = THREE.RepeatWrapping;
-  deckFloor.repeat.set(22, 16);
+  deckFloor.repeat.set(20, 14);
   deckFloor.colorSpace = THREE.SRGBColorSpace;
   deckFloor.anisotropy = maxAnisotropy;
 
-  // 2. Layered Orbital Bulkhead Armor Wall Texture
+  // 2. Sculpted Rounded-Panel Orbital Bulkhead Wall Texture
   const wallCanvas = document.createElement('canvas');
   wallCanvas.width = 512;
   wallCanvas.height = 512;
   const wCtx = wallCanvas.getContext('2d')!;
 
   const wallGrad = wCtx.createLinearGradient(0, 0, 0, 512);
-  wallGrad.addColorStop(0, '#1e293b');
-  wallGrad.addColorStop(0.22, '#2d3b52');
-  wallGrad.addColorStop(0.55, '#253247');
-  wallGrad.addColorStop(0.85, '#1b2433');
-  wallGrad.addColorStop(1, '#111827');
+  wallGrad.addColorStop(0, '#162033');
+  wallGrad.addColorStop(0.18, '#2d3c54');
+  wallGrad.addColorStop(0.5, '#28364d');
+  wallGrad.addColorStop(0.84, '#1b2537');
+  wallGrad.addColorStop(1, '#0f1623');
   wCtx.fillStyle = wallGrad;
   wCtx.fillRect(0, 0, 512, 512);
 
-  // Upper & lower armored structural ribs
-  wCtx.fillStyle = '#141d2b';
-  wCtx.fillRect(0, 0, 512, 68);
-  wCtx.fillRect(0, 412, 512, 100);
-
-  // Vertical recessed hull seams & highlight edges
-  for (let x = 0; x <= 512; x += 128) {
-    wCtx.fillStyle = '#0b111c';
-    wCtx.fillRect(x - 3, 0, 6, 512);
-    wCtx.fillStyle = 'rgba(148, 163, 184, 0.16)';
-    wCtx.fillRect(x + 3, 70, 2, 340);
+  // Diagonal architectural brushed lines
+  wCtx.strokeStyle = 'rgba(255,255,255,0.025)';
+  wCtx.lineWidth = 2;
+  for (let i = -512; i < 1024; i += 24) {
+    wCtx.beginPath();
+    wCtx.moveTo(i, 0);
+    wCtx.lineTo(i + 180, 512);
+    wCtx.stroke();
   }
 
-  // Recessed armored window/vent louver slits on alternate panels
-  for (let x = 22; x < 512; x += 128) {
-    wCtx.fillStyle = '#0f172a';
-    wCtx.fillRect(x, 128, 84, 92);
+  // Sculpted upper & lower rounded armor bumpers
+  wCtx.fillStyle = '#121b2a';
+  wCtx.fillRect(0, 0, 512, 62);
+  wCtx.fillRect(0, 418, 512, 94);
+
+  // Pill-shaped curved bulkhead modules & recessed glass vents
+  for (let x = 20; x < 512; x += 128) {
+    // Soft outer capsule panel
+    roundRect(wCtx, x - 6, 98, 98, 286, 22);
+    const pGrad = wCtx.createLinearGradient(x, 98, x, 384);
+    pGrad.addColorStop(0, '#33435e');
+    pGrad.addColorStop(0.5, '#26344b');
+    pGrad.addColorStop(1, '#1a2435');
+    wCtx.fillStyle = pGrad;
+    wCtx.fill();
     wCtx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
     wCtx.lineWidth = 2;
-    wCtx.strokeRect(x, 128, 84, 92);
+    wCtx.stroke();
 
-    // Subtle status LED indicator inside panel
+    // Rounded pill viewport / louver recess
+    roundRect(wCtx, x + 10, 126, 66, 108, 16);
+    wCtx.fillStyle = '#0c1320';
+    wCtx.fill();
+    wCtx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    wCtx.lineWidth = 1.6;
+    wCtx.stroke();
+
+    // Subtle interior louver bars
+    wCtx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+    for (let ly = 144; ly <= 212; ly += 16) {
+      roundRect(wCtx, x + 20, ly, 46, 5, 2.5);
+      wCtx.fill();
+    }
+
+    // Lower indicator pill LEDs
+    roundRect(wCtx, x + 22, 344, 24, 6, 3);
     wCtx.fillStyle = '#38bdf8';
-    wCtx.fillRect(x + 8, 138, 18, 4);
-    wCtx.fillStyle = 'rgba(56, 189, 248, 0.18)';
-    wCtx.fillRect(x + 8, 152, 68, 54);
+    wCtx.fill();
+    wCtx.beginPath();
+    wCtx.arc(x + 60, 347, 3.5, 0, Math.PI * 2);
+    wCtx.fillStyle = '#f59e0b';
+    wCtx.fill();
+
+    // Corner rivets
+    for (const rx of [x + 6, x + 80]) {
+      for (const ry of [112, 370]) {
+        wCtx.beginPath();
+        wCtx.arc(rx, ry, 3, 0, Math.PI * 2);
+        wCtx.fillStyle = '#0f172a';
+        wCtx.fill();
+        wCtx.beginPath();
+        wCtx.arc(rx - 0.6, ry - 0.6, 1.4, 0, Math.PI * 2);
+        wCtx.fillStyle = '#94a3b8';
+        wCtx.fill();
+      }
+    }
   }
 
-  // Upper recessed cyan cove light strip & metallic mid-rail
-  wCtx.fillStyle = '#38bdf8';
-  wCtx.globalAlpha = 0.42;
-  wCtx.fillRect(10, 78, 492, 6);
-  wCtx.globalAlpha = 1.0;
+  // Smooth glowing cyan ceiling cove bar
+  roundRect(wCtx, 8, 70, 496, 8, 4);
+  wCtx.fillStyle = 'rgba(56, 189, 248, 0.45)';
+  wCtx.fill();
 
-  wCtx.fillStyle = '#334155';
-  wCtx.fillRect(0, 250, 512, 16);
-  wCtx.fillStyle = 'rgba(226, 232, 240, 0.18)';
-  wCtx.fillRect(0, 250, 512, 2);
+  // Horizontal rounded handrail / conduit
+  wCtx.fillStyle = '#3b4d68';
+  wCtx.fillRect(0, 266, 512, 16);
+  wCtx.fillStyle = 'rgba(226, 232, 240, 0.25)';
+  wCtx.fillRect(0, 266, 512, 3);
+  wCtx.fillStyle = 'rgba(9, 13, 22, 0.45)';
+  wCtx.fillRect(0, 280, 512, 4);
 
-  // Lower baseboard amber trim line
-  wCtx.fillStyle = 'rgba(245, 158, 11, 0.35)';
-  wCtx.fillRect(0, 408, 512, 4);
+  // Subtle amber baseboard strip
+  wCtx.fillStyle = 'rgba(245, 158, 11, 0.42)';
+  wCtx.fillRect(0, 414, 512, 4);
 
   const bulkheadWall = new THREE.CanvasTexture(wallCanvas);
   bulkheadWall.wrapS = THREE.RepeatWrapping;

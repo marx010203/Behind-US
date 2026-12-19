@@ -8,6 +8,7 @@ import { KillOverlay } from './components/KillOverlay';
 import { LobbyScreen } from './components/LobbyScreen';
 import { MainMenuScreen } from './components/MainMenuScreen';
 import { MeetingModal } from './components/MeetingModal';
+import { MorphPickerModal } from './components/MorphPickerModal';
 import { MultiplayerScreen } from './components/MultiplayerScreen';
 import { OptionsModal } from './components/OptionsModal';
 import { QuitModal } from './components/QuitModal';
@@ -162,12 +163,19 @@ export default function App() {
   const [profile, setProfile] = useState<PlayerProfile>(() => loadPlayerProfile());
   const [lobbyConfig, setLobbyConfig] = useState<LobbyConfig>(() => {
     const saved = loadSavedAppearance();
+    const initialProfile = loadPlayerProfile();
+    const safeOutfit = initialProfile.ownedOutfits.includes(saved.outfitId)
+      ? saved.outfitId
+      : 'standard';
+    const safePet = initialProfile.ownedPets.includes(saved.petId)
+      ? saved.petId
+      : 'none';
     return {
       playerName: 'Commander',
       playerColorId: saved.colorId,
       playerHatId: saved.hatId,
-      playerOutfitId: saved.outfitId,
-      playerPetId: saved.petId,
+      playerOutfitId: safeOutfit,
+      playerPetId: safePet,
       preferredRole: 'random',
       totalPlayers: 7,
       impostorCount: 1,
@@ -191,6 +199,7 @@ export default function App() {
   const [killEvent, setKillEvent] = useState<KillCinematicEvent | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
   const [vitalsOpen, setVitalsOpen] = useState(false);
+  const [morphPickerOpen, setMorphPickerOpen] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
@@ -324,7 +333,15 @@ export default function App() {
         setActiveTask(null);
         setWardrobeOpen(false);
         setMapOpen(false);
+        setMorphPickerOpen(false);
         setVitalsOpen(true);
+      },
+      onOpenMorphPicker: () => {
+        setActiveTask(null);
+        setWardrobeOpen(false);
+        setMapOpen(false);
+        setVitalsOpen(false);
+        setMorphPickerOpen(true);
       },
       onTriggerMeeting: (reason, caller, body) => {
         const initialMeeting: MeetingState = {
@@ -345,6 +362,7 @@ export default function App() {
         setWardrobeOpen(false);
         setMapOpen(false);
         setVitalsOpen(false);
+        setMorphPickerOpen(false);
         setKillEvent(null);
         setMeeting(initialMeeting);
       },
@@ -353,6 +371,7 @@ export default function App() {
         setWardrobeOpen(false);
         setMapOpen(false);
         setVitalsOpen(false);
+        setMorphPickerOpen(false);
         setKillEvent(null);
         setMeeting(null);
         setGameOver({ winner, reason });
@@ -447,6 +466,7 @@ export default function App() {
           setWardrobeOpen(false);
           setMapOpen(false);
           setVitalsOpen(false);
+          setMorphPickerOpen(false);
           setKillEvent(null);
           setMeeting(world.meeting);
         } else {
@@ -458,6 +478,7 @@ export default function App() {
           setWardrobeOpen(false);
           setMapOpen(false);
           setVitalsOpen(false);
+          setMorphPickerOpen(false);
           setKillEvent(null);
           setMeeting(null);
           setGameOver({ winner: world.winner, reason: world.winReason });
@@ -471,6 +492,7 @@ export default function App() {
         setActiveTask(null);
         setMapOpen(false);
         setVitalsOpen(false);
+        setMorphPickerOpen(false);
         setWardrobeOpen(false);
         engineRef.current?.returnToLobby();
       },
@@ -481,7 +503,8 @@ export default function App() {
         engineRef.current?.triggerExternalKillEffect(
           payload.killerId,
           payload.victimId,
-          Boolean(payload.shieldBlocked)
+          Boolean(payload.shieldBlocked),
+          payload.blockedReason
         );
       },
       onInspectResult: (text) => {
@@ -656,6 +679,7 @@ export default function App() {
     setActiveTask(null);
     setMapOpen(false);
     setVitalsOpen(false);
+    setMorphPickerOpen(false);
     setWardrobeOpen(false);
     engine.startGame(lobbyConfig);
     const p = engine.getPlayer();
@@ -671,6 +695,7 @@ export default function App() {
     setActiveTask(null);
     setMapOpen(false);
     setVitalsOpen(false);
+    setMorphPickerOpen(false);
     setWardrobeOpen(false);
     if (engineRef.current?.mode === 'multiplayer') {
       if (mpRoom && mpPlayerId && mpRoom.hostId === mpPlayerId) {
@@ -830,7 +855,8 @@ export default function App() {
           hatId={currentWardrobeHatId}
           outfitId={currentWardrobeOutfitId}
           petId={currentWardrobePetId}
-          playerExp={profile.exp}
+          profile={profile}
+          onProfileUpdate={setProfile}
           onChangeAppearance={handleAppearanceChange}
           onClose={handleCloseWardrobe}
         />
@@ -942,6 +968,18 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* Shapeshifter Morph Target Picker Modal */}
+      {morphPickerOpen && hud && (phase === 'playing' || phase === 'task_modal') && (
+        <MorphPickerModal
+          targets={hud.actorsSummary}
+          onSelect={(targetId) => {
+            setMorphPickerOpen(false);
+            engineRef.current?.playerMorphInto(targetId);
+          }}
+          onClose={() => setMorphPickerOpen(false)}
+        />
       )}
 
       {/* Kill Slash / Shield Absorption Cinematic Overlay */}

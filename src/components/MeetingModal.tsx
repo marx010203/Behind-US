@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Send, SkipForward, Check } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, ListChecks, MessageSquare, Send, SkipForward, Users } from 'lucide-react';
 import { computeAiVotes } from '../game/ai';
 import { soundEngine } from '../game/audio';
 import { CrewActor, MeetingState, ROLE_META, isImpostorRole } from '../game/types';
@@ -26,6 +26,7 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
   onCompleteMeeting,
 }) => {
   const [chatInput, setChatInput] = useState('');
+  const [activeTab, setActiveTab] = useState<'vote' | 'votes' | 'chat'>('vote');
   const player = actors.find((a) => a.id === playerId);
   const playerCanVote = Boolean(player?.alive);
   const playerVote = meeting.votes[playerId];
@@ -180,11 +181,109 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
           </div>
         </div>
 
-        {/* Body: Voting Grid + Deduction Chat */}
+        {/* Tab Bar (clear Vote Log tab on mobile & desktop!) */}
+        <div className="flex border-b border-slate-800 bg-slate-950/75 px-3 pt-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('vote')}
+            className={`flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 text-xs font-bold border-b-2 transition-colors ${
+              activeTab === 'vote'
+                ? 'border-cyan-400 text-cyan-200 bg-slate-900/90'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>Players</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('votes')}
+            className={`flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 text-xs font-bold border-b-2 transition-colors ${
+              activeTab === 'votes'
+                ? 'border-amber-400 text-amber-200 bg-slate-900/90'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+            <span>Votes ({Object.keys(meeting.votes).length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('chat')}
+            className={`lg:hidden flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 text-xs font-bold border-b-2 transition-colors ${
+              activeTab === 'chat'
+                ? 'border-cyan-400 text-cyan-200 bg-slate-900/90'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            <span>Chat ({meeting.chat.length})</span>
+          </button>
+        </div>
+
+        {/* Body: Voting Grid + Vote Log + Deduction Chat */}
         <div className="grid grid-cols-1 lg:grid-cols-12 flex-1 overflow-hidden">
-          {/* Left: Crewmate Voting Grid */}
-          <div className="lg:col-span-7 p-4 overflow-y-auto thin-scroll border-b lg:border-b-0 lg:border-r border-slate-800">
-            {meeting.phase === 'results' ? (
+          {/* Left: Crewmate Voting Grid OR Who-Voted-Whom Breakdown */}
+          <div
+            className={`lg:col-span-7 p-4 overflow-y-auto thin-scroll border-b lg:border-b-0 lg:border-r border-slate-800 ${
+              activeTab === 'chat' ? 'hidden lg:block' : ''
+            }`}
+          >
+            {activeTab === 'votes' ? (
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-300 mb-2">
+                  Who Voted for Whom
+                </div>
+                {actors.filter((a) => a.alive || a.id in meeting.votes).map((voter) => {
+                  const targetId = meeting.votes[voter.id];
+                  const revealExact = meeting.phase === 'results' || !isMultiplayer || voter.id === playerId;
+                  const targetActor =
+                    targetId && targetId !== 'skip'
+                      ? actors.find((a) => a.id === targetId)
+                      : null;
+                  return (
+                    <div
+                      key={voter.id}
+                      className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-3.5 w-3.5 shrink-0 rounded-sm border border-white/20"
+                          style={{ backgroundColor: voter.color.hex }}
+                        />
+                        <span className="font-bold text-slate-100 truncate">
+                          {voter.name}
+                          {voter.isPlayer ? ' (You)' : ''}
+                        </span>
+                      </span>
+
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        <ArrowRight className="h-3.5 w-3.5 text-slate-500" />
+                        {!targetId ? (
+                          <span className="text-[11px] text-slate-500">Thinking...</span>
+                        ) : !revealExact ? (
+                          <span className="rounded bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
+                            Voted
+                          </span>
+                        ) : targetId === 'skip' ? (
+                          <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-300">
+                            Skipped
+                          </span>
+                        ) : targetActor ? (
+                          <span className="flex items-center gap-1.5 rounded bg-rose-950/50 border border-rose-500/35 px-2 py-0.5 text-[11px] font-bold text-rose-200">
+                            <span
+                              className="h-2.5 w-2.5 rounded-sm"
+                              style={{ backgroundColor: targetActor.color.hex }}
+                            />
+                            <span>{targetActor.name}</span>
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : meeting.phase === 'results' ? (
               <div className="flex h-full flex-col items-center justify-center py-6 text-center">
                 {ejectedActor ? (
                   <>
@@ -339,7 +438,11 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
           </div>
 
           {/* Right: Live Crew Discussion */}
-          <div className="lg:col-span-5 flex flex-col bg-slate-950/60 max-h-72 lg:max-h-none">
+          <div
+            className={`lg:col-span-5 flex flex-col bg-slate-950/60 max-h-96 lg:max-h-none ${
+              activeTab === 'chat' ? '' : 'hidden lg:flex'
+            }`}
+          >
             <div className="px-4 py-2.5 border-b border-slate-800 text-xs font-semibold text-slate-300">
               Crew Comms Log
             </div>

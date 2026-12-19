@@ -166,12 +166,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     hud.abilityCooldown <= 0 &&
     (isScientist
       ? hud.playerAlive
-      : isPhantom
+      : isPhantom || isShapeshifter
         ? hud.playerAlive
         : isGuardian
           ? Boolean(hud.prompts.nearestSpecialTarget)
           : hud.playerAlive &&
-            (isMedic || isDetective || isShapeshifter) &&
+            (isMedic || isDetective) &&
             Boolean(hud.prompts.nearestSpecialTarget));
 
   return (
@@ -192,10 +192,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <span className="font-semibold text-slate-300">{hud.playerRoomName}</span>
             </div>
 
+            {hud.guardianImmortal && (
+              <div className="mt-1.5 flex items-center gap-1.5 rounded-md bg-cyan-500/20 border border-cyan-400/60 px-2 py-1 text-[11px] font-bold text-cyan-200">
+                <Shield className="h-3 w-3 shrink-0" />
+                <span>Immortal — All Tasks Complete!</span>
+              </div>
+            )}
+
+            {hud.playerMorphCocoonTimer > 0 && (
+              <div className="mt-1.5 flex items-center gap-1.5 rounded-md bg-fuchsia-500/25 border border-fuchsia-400/60 px-2 py-1 text-[11px] font-bold text-fuchsia-100">
+                <Sparkles className="h-3 w-3 shrink-0" />
+                <span>Morphing inside cocoon...</span>
+              </div>
+            )}
+
             {hud.playerShielded && (
               <div className="mt-1.5 flex items-center gap-1.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 px-2 py-1 text-[11px] font-semibold text-emerald-300">
                 <Shield className="h-3 w-3 shrink-0" />
-                <span>Protected by Shield</span>
+                <span>Protected by Hidden Shield</span>
               </div>
             )}
 
@@ -549,9 +563,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                             ? 'Inspect [Q]'
                             : isPhantom
                               ? 'Vanish [Q]'
-                              : hud.prompts.nearestSpecialTarget
-                                ? `Morph: ${hud.prompts.nearestSpecialTarget.name} [Q]`
-                                : 'Morph [Q]'}
+                              : 'Morph [Q]'}
                 </span>
               </button>
             )}

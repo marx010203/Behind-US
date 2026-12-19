@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Coins,
   Download,
   FolderSync,
   LogOut,
@@ -45,24 +46,32 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-6 md:p-10">
       {/* Top Bar */}
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="mb-1 flex items-center gap-2 text-[11px] font-bold tracking-[0.22em] text-rose-400 uppercase">
             <span>MARX GAMES</span>
             <span className="text-slate-600">·</span>
             <span className="font-mono-num text-cyan-300">VERSION 1.0</span>
           </div>
-          <h1 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-slate-50">
+          <h1 className="font-display text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-slate-50">
             Behind US
           </h1>
-          <p className="mt-1.5 text-sm text-slate-400">
+          <p className="mt-1 text-xs sm:text-sm text-slate-400">
             3D Social Deduction · Orbital Station Skeld-9 · Crewmate {playerName}
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Credits Balance Chip */}
+          <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-[#1a1409]/95 px-3 py-2 shadow-lg">
+            <Coins className="h-4 w-4 text-amber-400" />
+            <span className="font-mono-num text-xs font-extrabold text-amber-200">
+              {profile.credits} Cr
+            </span>
+          </div>
+
           {/* Level & EXP Card */}
-          <div className="pointer-events-auto rounded-lg border border-slate-800 bg-[#0b111e]/95 px-3.5 py-2 shadow-lg min-w-[168px]">
+          <div className="pointer-events-auto rounded-lg border border-slate-800 bg-[#0b111e]/95 px-3 py-2 shadow-lg min-w-[140px] sm:min-w-[168px]">
             <div className="flex items-center justify-between text-xs mb-1">
               <span className="flex items-center gap-1 font-bold text-amber-300">
                 <Sparkles className="h-3.5 w-3.5" />

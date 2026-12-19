@@ -1,5 +1,5 @@
 import React from 'react';
-import { RotateCcw, ShieldCheck, Skull, Sparkles } from 'lucide-react';
+import { Coins, RotateCcw, ShieldCheck, Skull, Sparkles } from 'lucide-react';
 import { ExpRewardSummary, getLevelProgress } from '../game/profile';
 import {
   HudSnapshot,
@@ -87,10 +87,14 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-300 mb-2">
-              <span>Match: +{expReward.matchBonus}</span>
-              {expReward.winBonus > 0 && <span>Win: +{expReward.winBonus}</span>}
-              {expReward.taskExp > 0 && <span>Tasks: +{expReward.taskExp}</span>}
-              {expReward.killExp > 0 && <span>Eliminations: +{expReward.killExp}</span>}
+              <span className="flex items-center gap-1 font-bold text-amber-300">
+                <Coins className="h-3 w-3" />
+                <span>+{expReward.earnedCredits} Credits</span>
+              </span>
+              <span>Match: +{expReward.matchBonus} XP</span>
+              {expReward.winBonus > 0 && <span>Win: +{expReward.winBonus} XP</span>}
+              {expReward.taskExp > 0 && <span>Tasks: +{expReward.taskExp} XP</span>}
+              {expReward.killExp > 0 && <span>Kills: +{expReward.killExp} XP</span>}
             </div>
 
             <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
@@ -100,11 +104,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               />
             </div>
 
-            {expReward.unlockedPets.length > 0 && (
-              <div className="mt-2 text-[11px] font-semibold text-emerald-300">
-                Unlocked New Pet: {expReward.unlockedPets.join(', ')} (equip in Wardrobe!)
-              </div>
-            )}
+            <div className="mt-2 text-[11px] text-slate-300">
+              Spend Credits in the Wardrobe & Pet Shop to unlock new outfits and pets!
+            </div>
           </div>
         )}
 

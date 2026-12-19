@@ -78,6 +78,7 @@ export interface EngineCallbacks {
   onGameOver: (winner: WinnerFaction, reason: string) => void;
   onKillCinematic?: (evt: KillCinematicEvent) => void;
   onOpenVitals?: () => void;
+  onOpenMorphPicker?: () => void;
   onMpMove?: (x: number, z: number, rotationY: number, walkPhase: number) => void;
   onMpCompleteTask?: (taskId: string) => void;
   onMpKill?: (targetId: string) => void;
@@ -143,6 +144,7 @@ export class ThirdPersonEngine {
   private killEventSeq = 1;
   private elapsedTime = 0;
   private hudEmitAccum = 0;
+  private lastFootstepStep = new Map<string, number>();
   private mpMoveAccum = 0;
   private footstepAccum = 0;
   private sabotagePulseAccum = 0;
@@ -706,7 +708,16 @@ export class ThirdPersonEngine {
         prev.killCooldown = snap.killCooldown;
         prev.abilityCooldown = snap.abilityCooldown ?? 0;
         prev.shielded = Boolean(snap.shielded);
+        prev.shieldedBy = snap.shieldedBy ?? null;
         prev.invisibleTimer = snap.invisibleTimer ?? 0;
+        const prevCocoon = prev.morphCocoonTimer ?? 0;
+        prev.morphCocoonTimer = snap.morphCocoonTimer ?? 0;
+        if (prevCocoon <= 0 && (prev.morphCocoonTimer ?? 0) > 0) {
+          const pLocal = this.getPlayer();
+          if (pLocal && Math.hypot(prev.x - pLocal.x, prev.z - pLocal.z) < 12) {
+            soundEngine.playMorphCocoon();
+          }
+        }
         prev.hasKilledRecently = Boolean(snap.hasKilledRecently);
         prev.executionerTargetId = snap.executionerTargetId ?? null;
         prev.disguisedAs = snap.disguisedAs ?? null;
@@ -753,7 +764,9 @@ export class ThirdPersonEngine {
           killCooldown: snap.killCooldown,
           abilityCooldown: snap.abilityCooldown ?? 0,
           shielded: Boolean(snap.shielded),
+          shieldedBy: snap.shieldedBy ?? null,
           invisibleTimer: snap.invisibleTimer ?? 0,
+          morphCocoonTimer: snap.morphCocoonTimer ?? 0,
           hasKilledRecently: Boolean(snap.hasKilledRecently),
           executionerTargetId: snap.executionerTargetId ?? null,
           disguisedAs: snap.disguisedAs ?? null,
@@ -900,7 +913,8 @@ export class ThirdPersonEngine {
   public triggerExternalKillEffect(
     killerId: string,
     victimId: string,
-    shieldBlocked = false
+    shieldBlocked = false,
+    blockedReason?: 'shield' | 'immortal'
   ) {
     const killer = this.actors.find((a) => a.id === killerId);
     const victim = this.actors.find((a) => a.id === victimId);
@@ -908,7 +922,7 @@ export class ThirdPersonEngine {
     if (killer.isPlayer && !shieldBlocked) {
       this.playerKillsCount += 1;
     }
-    this.spawnKillEffect(victim.x, victim.z, killer, victim, shieldBlocked);
+    this.spawnKillEffect(victim.x, victim.z, killer, victim, shieldBlocked, blockedReason);
   }
 
   private spawnKillEffect(
@@ -916,7 +930,8 @@ export class ThirdPersonEngine {
     z: number,
     killer: CrewActor,
     victim: CrewActor,
-    shieldBlocked = false
+    shieldBlocked = false,
+    blockedReason?: 'shield' | 'immortal'
   ) {
     const burst = createKillBurstMesh();
     burst.position.set(x, 0, z);
@@ -940,6 +955,7 @@ export class ThirdPersonEngine {
         playerIsKiller: killer.isPlayer,
         playerIsVictim: victim.isPlayer,
         shieldBlocked,
+        blockedReason,
       });
     }
   }
@@ -974,13 +990,23 @@ export class ThirdPersonEngine {
       return;
     }
 
-    const wasShielded = Boolean(prompts.nearestVictim.shielded);
-    if (!wasShielded) {
+    const victim = prompts.nearestVictim;
+    const victimImmortal = this.isGuardianImmortal(victim);
+    const wasBlocked = Boolean(victim.shielded) || victimImmortal;
+    if (!wasBlocked) {
       this.playerKillsCount += 1;
     }
-    this.executeKill(p, prompts.nearestVictim);
-    p.killCooldown = wasShielded ? 12 : 20;
+    this.executeKill(p, victim);
+    p.killCooldown = wasBlocked ? 12 : 20;
     this.emitHud();
+  }
+
+  private isGuardianImmortal(actor: CrewActor): boolean {
+    return (
+      actor.role === 'guardian' &&
+      actor.assignedTaskIds.length > 0 &&
+      actor.completedTaskIds.length >= actor.assignedTaskIds.length
+    );
   }
 
   public setInspectResult(text: string) {
@@ -1016,13 +1042,15 @@ export class ThirdPersonEngine {
       return;
     }
 
+    // Shapeshifter opens the target picker modal to choose ANY living player
+    if (p.role === 'shapeshifter' && p.alive) {
+      soundEngine.playClick();
+      this.callbacks.onOpenMorphPicker?.();
+      return;
+    }
+
     if (!p.alive && p.role !== 'guardian') return;
-    if (
-      p.role !== 'medic' &&
-      p.role !== 'guardian' &&
-      p.role !== 'detective' &&
-      p.role !== 'shapeshifter'
-    ) {
+    if (p.role !== 'medic' && p.role !== 'guardian' && p.role !== 'detective') {
       return;
     }
 
@@ -1037,7 +1065,13 @@ export class ThirdPersonEngine {
     }
 
     if (p.role === 'medic' || p.role === 'guardian') {
+      // Only 1 active shield allowed at a time! Clear any previous shield.
+      for (const a of this.actors) {
+        a.shielded = false;
+        a.shieldedBy = null;
+      }
       target.shielded = true;
+      target.shieldedBy = p.id;
       p.abilityCooldown = 22;
       soundEngine.playTaskComplete();
     } else if (p.role === 'detective') {
@@ -1048,15 +1082,30 @@ export class ThirdPersonEngine {
           ? `${target.name}: Traces of blood detected! Suspect!`
           : `${target.name}: Clean suit — no recent elimination trace.`
       );
-    } else if (p.role === 'shapeshifter') {
-      this.applyDisguise(p, target);
-      p.abilityCooldown = 26;
-      soundEngine.playVent();
     }
     this.emitHud();
   }
 
+  public playerMorphInto(targetId: string) {
+    const p = this.getPlayer();
+    if (!p || !p.alive || p.role !== 'shapeshifter' || p.abilityCooldown > 0 || p.inVent) return;
+    const target = this.actors.find((a) => a.id === targetId && a.alive && a.id !== p.id);
+    if (!target) return;
+
+    if (this.mode === 'multiplayer') {
+      soundEngine.playMorphCocoon();
+      this.callbacks.onMpAbility?.(target.id);
+      return;
+    }
+
+    this.applyDisguise(p, target);
+    p.abilityCooldown = 26;
+    soundEngine.playMorphCocoon();
+    this.emitHud();
+  }
+
   private applyDisguise(shifter: CrewActor, target: CrewActor) {
+    shifter.morphCocoonTimer = 1.25;
     shifter.disguisedAs = {
       actorId: target.id,
       name: target.name,
@@ -1283,11 +1332,19 @@ export class ThirdPersonEngine {
   private executeKill(killer: CrewActor, victim: CrewActor) {
     if (!victim.alive) return;
 
-    // Check Medic Shield protection
+    // Guardian becomes Immortal once all their tasks are complete!
+    if (this.isGuardianImmortal(victim)) {
+      soundEngine.playTaskComplete();
+      this.spawnKillEffect(victim.x, victim.z, killer, victim, true, 'immortal');
+      return;
+    }
+
+    // Check invisible Medic/Guardian Shield protection
     if (victim.shielded) {
       victim.shielded = false;
+      victim.shieldedBy = null;
       soundEngine.playTaskComplete();
-      this.spawnKillEffect(victim.x, victim.z, killer, victim, true);
+      this.spawnKillEffect(victim.x, victim.z, killer, victim, true, 'shield');
       return;
     }
 
@@ -1637,17 +1694,40 @@ export class ThirdPersonEngine {
       rig.rightLeg.rotation.x = -stride;
       rig.bodyGroup.position.y = Math.abs(Math.sin(actor.walkPhase)) * 0.06;
 
-      // Companion Pet hop/hover & Medic Shield pulse
+      // Proximity footsteps for nearby visible living players (skip invisible Phantoms)
+      if (!actor.isPlayer && actor.alive && !actor.inVent && !isPhantomCloaked && player && this.phase === 'playing') {
+        const dist = Math.hypot(actor.x - player.x, actor.z - player.z);
+        const stepIdx = Math.floor(actor.walkPhase / Math.PI);
+        const lastIdx = this.lastFootstepStep.get(actor.id);
+        if (lastIdx !== undefined && stepIdx !== lastIdx && dist < 9.5) {
+          const proximityVol = Math.pow(1 - dist / 9.5, 1.35) * 0.92;
+          soundEngine.playFootstep(proximityVol, 0.9 + (actor.name.charCodeAt(0) % 5) * 0.045);
+        }
+        this.lastFootstepStep.set(actor.id, stepIdx);
+      }
+
+      // Companion Pet hop/hover
       if (actor.petId && actor.petId !== 'none') {
         const hover =
-          actor.petId === 'drone' || actor.petId === 'slime'
+          actor.petId === 'drone' || actor.petId === 'slime' || actor.petId === 'ufo' || actor.petId === 'dragon'
             ? Math.sin(this.elapsedTime * 4.5 + actor.x) * 0.1
             : Math.abs(Math.sin(actor.walkPhase * 1.15)) * 0.08;
         rig.petSlot.position.y = hover;
       }
-      rig.shieldMesh.visible = Boolean(actor.shielded);
-      if (rig.shieldMesh.visible) {
-        rig.shieldMesh.rotation.y += dt * 1.4;
+
+      // Shield bubble is ALWAYS invisible per user request
+      rig.shieldMesh.visible = false;
+
+      // Shapeshifter Metamorphosis Cocoon animation
+      const cocoonT = actor.morphCocoonTimer ?? 0;
+      if (cocoonT > 0) {
+        rig.cocoonMesh.visible = true;
+        const progress = 1 - Math.min(1, cocoonT / 1.25);
+        const pulse = 0.88 + Math.sin(progress * Math.PI) * 0.28;
+        rig.cocoonMesh.scale.set(pulse, 0.9 + Math.sin(progress * Math.PI) * 0.22, pulse);
+        rig.cocoonMesh.rotation.y += dt * 7.5;
+      } else {
+        rig.cocoonMesh.visible = false;
       }
     }
 
@@ -1797,6 +1877,9 @@ export class ThirdPersonEngine {
           if (a.invisibleTimer && a.invisibleTimer > 0) {
             a.invisibleTimer = Math.max(0, a.invisibleTimer - dt);
           }
+          if (a.morphCocoonTimer && a.morphCocoonTimer > 0) {
+            a.morphCocoonTimer = Math.max(0, a.morphCocoonTimer - dt);
+          }
           if (a.disguisedAs && typeof a.disguiseTimer === 'number') {
             a.disguiseTimer = Math.max(0, a.disguiseTimer - dt);
             if (a.disguiseTimer <= 0) {
@@ -1879,11 +1962,20 @@ export class ThirdPersonEngine {
               this.recomputeTaskProgress();
               this.checkWinConditions();
             },
-            onBotShield: (_medic, target) => {
+            onBotShield: (caster, target) => {
+              for (const a of this.actors) {
+                a.shielded = false;
+                a.shieldedBy = null;
+              }
               target.shielded = true;
+              target.shieldedBy = caster.id;
             },
             onBotDisguise: (shifter, target) => {
               this.applyDisguise(shifter, target);
+              const pLocal = this.getPlayer();
+              if (pLocal && Math.hypot(shifter.x - pLocal.x, shifter.z - pLocal.z) < 12) {
+                soundEngine.playMorphCocoon();
+              }
             },
           }
         );
@@ -1978,7 +2070,9 @@ export class ThirdPersonEngine {
       playerAlive: p?.alive ?? true,
       playerInVent: p?.inVent ?? false,
       playerShielded: Boolean(p?.shielded),
+      guardianImmortal: p ? this.isGuardianImmortal(p) : false,
       playerInvisibleTimer: p?.invisibleTimer ?? 0,
+      playerMorphCocoonTimer: p?.morphCocoonTimer ?? 0,
       playerDisguisedName: p?.disguisedAs?.name ?? null,
       playerDisguiseTimer: p?.disguiseTimer ?? 0,
       executionerTargetName: execTargetName,

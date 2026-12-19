@@ -189,7 +189,9 @@ function serializeWorldSnapshot(room: ServerRoom): MpWorldSnapshot {
       killCooldown: p.killCooldown,
       abilityCooldown: p.abilityCooldown,
       shielded: p.shielded,
+      shieldedBy: p.shieldedBy ?? null,
       invisibleTimer: p.invisibleTimer,
+      morphCocoonTimer: p.morphCocoonTimer ?? 0,
       hasKilledRecently: p.hasKilledRecently,
       executionerTargetId: p.executionerTargetId,
       disguisedAs: p.disguisedAs,
@@ -356,7 +358,9 @@ function startMatch(room: ServerRoom) {
         ? 10
         : 0;
     p.shielded = false;
+    p.shieldedBy = null;
     p.invisibleTimer = 0;
+    p.morphCocoonTimer = 0;
     p.hasKilledRecently = false;
     p.executionerTargetId = null;
     p.disguisedAs = null;
@@ -634,6 +638,9 @@ setInterval(() => {
         }
         if (p.invisibleTimer && p.invisibleTimer > 0) {
           p.invisibleTimer = Math.max(0, p.invisibleTimer - dt);
+        }
+        if (p.morphCocoonTimer && p.morphCocoonTimer > 0) {
+          p.morphCocoonTimer = Math.max(0, p.morphCocoonTimer - dt);
         }
         if (p.disguisedAs && typeof p.disguiseTimer === 'number') {
           p.disguiseTimer = Math.max(0, p.disguiseTimer - dt);
@@ -1000,10 +1007,16 @@ async function startServer() {
         const target = room.players.get(targetId);
         if (!target || !target.alive || target.id === player.id) return;
 
-        if ((player.role === 'medic' || player.role === 'guardian') && !target.shielded) {
+        if (player.role === 'medic' || player.role === 'guardian') {
           const dist = Math.hypot(player.x - target.x, player.z - target.z);
           if (dist <= 4.8) {
+            // Only 1 active shield allowed at a time! Clear any existing shield.
+            for (const other of room.players.values()) {
+              other.shielded = false;
+              other.shieldedBy = null;
+            }
             target.shielded = true;
+            target.shieldedBy = player.id;
             player.abilityCooldown = 22;
             broadcastWorldSnapshot(room);
           }
@@ -1019,7 +1032,7 @@ async function startServer() {
             });
             broadcastWorldSnapshot(room);
           }
-        } else if (player.role === 'shapeshifter' && player.alive && isCrewRole(target.role)) {
+        } else if (player.role === 'shapeshifter' && player.alive) {
           player.disguisedAs = {
             actorId: target.id,
             name: target.name,
@@ -1027,7 +1040,8 @@ async function startServer() {
             hatId: target.hatId,
             outfitId: target.outfitId,
           };
-          player.disguiseTimer = 14;
+          player.morphCocoonTimer = 1.25;
+          player.disguiseTimer = 15;
           player.abilityCooldown = 26;
           broadcastWorldSnapshot(room);
         }
@@ -1075,14 +1089,33 @@ async function startServer() {
           return;
         }
 
-        // Check Medic Shield on victim
-        if (isImp && target.shielded) {
-          target.shielded = false;
+        // Guardian becomes Immortal once all their tasks are complete!
+        const isGuardianImmortal =
+          target.role === 'guardian' &&
+          target.assignedTaskIds.length > 0 &&
+          target.completedTaskIds.length >= target.assignedTaskIds.length;
+        if (isImp && isGuardianImmortal) {
           player.killCooldown = 12;
           broadcastEvent(room, 'mp:killed', {
             victimId: target.id,
             killerId: player.id,
             shieldBlocked: true,
+            blockedReason: 'immortal',
+          });
+          broadcastWorldSnapshot(room);
+          return;
+        }
+
+        // Check invisible Medic/Guardian Shield on victim
+        if (isImp && target.shielded) {
+          target.shielded = false;
+          target.shieldedBy = null;
+          player.killCooldown = 12;
+          broadcastEvent(room, 'mp:killed', {
+            victimId: target.id,
+            killerId: player.id,
+            shieldBlocked: true,
+            blockedReason: 'shield',
           });
           broadcastWorldSnapshot(room);
           return;

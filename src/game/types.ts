@@ -284,11 +284,15 @@ export type HatId =
 
 export type OutfitId =
   | 'standard'
-  | 'tuxedo'
+  | 'hoodie'
   | 'labcoat'
-  | 'armor'
+  | 'tuxedo'
   | 'captain'
-  | 'hoodie';
+  | 'armor'
+  | 'cyberjacket'
+  | 'pirate'
+  | 'ninja'
+  | 'astronaut_pro';
 
 export type PetId =
   | 'none'
@@ -297,16 +301,20 @@ export type PetId =
   | 'dog'
   | 'cat'
   | 'crab'
-  | 'slime';
+  | 'slime'
+  | 'ufo'
+  | 'penguin'
+  | 'dragon';
 
 export interface CosmeticOption<T extends string> {
   id: T;
   name: string;
   accent: string;
+  price?: number;
 }
 
 export interface PetOption extends CosmeticOption<PetId> {
-  unlockLevel: number;
+  price: number;
 }
 
 export const HATS: CosmeticOption<HatId>[] = [
@@ -320,23 +328,30 @@ export const HATS: CosmeticOption<HatId>[] = [
   { id: 'antenna', name: 'Radar Dish', accent: '#10b981' },
 ];
 
-export const OUTFITS: CosmeticOption<OutfitId>[] = [
-  { id: 'standard', name: 'EVA Standard', accent: '#64748b' },
-  { id: 'tuxedo', name: 'Formal Tuxedo', accent: '#e2e8f0' },
-  { id: 'labcoat', name: 'MedBay Coat', accent: '#f8fafc' },
-  { id: 'armor', name: 'Tactical Armor', accent: '#38bdf8' },
-  { id: 'captain', name: 'Fleet Admiral', accent: '#eab308' },
-  { id: 'hoodie', name: 'Crew Vest', accent: '#f97316' },
+export const OUTFITS: (CosmeticOption<OutfitId> & { price: number })[] = [
+  { id: 'standard', name: 'EVA Standard', accent: '#64748b', price: 0 },
+  { id: 'hoodie', name: 'Crew Vest', accent: '#f97316', price: 80 },
+  { id: 'labcoat', name: 'MedBay Coat', accent: '#f8fafc', price: 120 },
+  { id: 'tuxedo', name: 'Formal Tuxedo', accent: '#e2e8f0', price: 160 },
+  { id: 'captain', name: 'Fleet Admiral', accent: '#eab308', price: 220 },
+  { id: 'armor', name: 'Tactical Armor', accent: '#38bdf8', price: 280 },
+  { id: 'cyberjacket', name: 'Neon Jacket', accent: '#06b6d4', price: 320 },
+  { id: 'pirate', name: 'Corsair Coat', accent: '#b45309', price: 360 },
+  { id: 'ninja', name: 'Shadow Shinobi', accent: '#6366f1', price: 420 },
+  { id: 'astronaut_pro', name: 'Exo Vanguard', accent: '#facc15', price: 500 },
 ];
 
 export const PETS: PetOption[] = [
-  { id: 'none', name: 'No Pet', accent: '#64748b', unlockLevel: 1 },
-  { id: 'minicrew', name: 'Mini Crew', accent: '#22d3ee', unlockLevel: 1 },
-  { id: 'drone', name: 'Holo Drone', accent: '#38bdf8', unlockLevel: 1 },
-  { id: 'dog', name: 'Astro Pup', accent: '#f59e0b', unlockLevel: 2 },
-  { id: 'cat', name: 'Cyber Kitty', accent: '#f472b6', unlockLevel: 3 },
-  { id: 'crab', name: 'Orbit Crab', accent: '#ef4444', unlockLevel: 4 },
-  { id: 'slime', name: 'Star Slime', accent: '#10b981', unlockLevel: 5 },
+  { id: 'none', name: 'No Pet', accent: '#64748b', price: 0 },
+  { id: 'minicrew', name: 'Mini Crew', accent: '#22d3ee', price: 100 },
+  { id: 'drone', name: 'Holo Drone', accent: '#38bdf8', price: 150 },
+  { id: 'dog', name: 'Astro Pup', accent: '#f59e0b', price: 200 },
+  { id: 'cat', name: 'Cyber Kitty', accent: '#f472b6', price: 240 },
+  { id: 'crab', name: 'Orbit Crab', accent: '#ef4444', price: 280 },
+  { id: 'slime', name: 'Star Slime', accent: '#10b981', price: 320 },
+  { id: 'ufo', name: 'Mini UFO', accent: '#a855f7', price: 380 },
+  { id: 'penguin', name: 'Zero Penguin', accent: '#93c5fd', price: 420 },
+  { id: 'dragon', name: 'Void Drake', accent: '#fb7185', price: 550 },
 ];
 
 export interface CrewActor {
@@ -361,7 +376,9 @@ export interface CrewActor {
   killCooldown: number;
   abilityCooldown: number;
   shielded?: boolean;
+  shieldedBy?: string | null;
   invisibleTimer?: number;
+  morphCocoonTimer?: number;
   hasKilledRecently?: boolean;
   executionerTargetId?: string | null;
   disguisedAs?: {
@@ -460,6 +477,7 @@ export interface KillCinematicEvent {
   playerIsKiller: boolean;
   playerIsVictim: boolean;
   shieldBlocked?: boolean;
+  blockedReason?: 'shield' | 'immortal';
 }
 
 export interface HudSnapshot {
@@ -468,7 +486,9 @@ export interface HudSnapshot {
   playerAlive: boolean;
   playerInVent: boolean;
   playerShielded: boolean;
+  guardianImmortal: boolean;
   playerInvisibleTimer: number;
+  playerMorphCocoonTimer: number;
   playerDisguisedName: string | null;
   playerDisguiseTimer: number;
   executionerTargetName: string | null;
@@ -559,7 +579,9 @@ export interface MpActorSnapshot {
   killCooldown: number;
   abilityCooldown: number;
   shielded?: boolean;
+  shieldedBy?: string | null;
   invisibleTimer?: number;
+  morphCocoonTimer?: number;
   hasKilledRecently?: boolean;
   executionerTargetId?: string | null;
   disguisedAs?: {
@@ -591,6 +613,9 @@ export interface MpWorldSnapshot {
 
 export interface PlayerProfile {
   exp: number;
+  credits: number;
+  ownedOutfits: OutfitId[];
+  ownedPets: PetId[];
   wins: number;
   matches: number;
   tasksCompleted: number;
