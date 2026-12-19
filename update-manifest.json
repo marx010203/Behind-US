@@ -1,9 +1,9 @@
 {
   "appName": "Behind US",
   "version": "1.0.0",
-  "commit": "82ba8f4",
-  "builtAt": "2026-12-19T07:36:32.238Z",
-  "totalBytes": 3281445,
+  "commit": "9bf43b3",
+  "builtAt": "2026-12-19T09:45:06.137Z",
+  "totalBytes": 3314315,
   "fileCount": 10,
   "files": {
     "assets/aistudio/image_33cdfae6.png": {
@@ -22,24 +22,24 @@
       "sha256": "c64fc4b53e14bff2cd6dc77f4ba52574cb8e5c126841a0a5bffb136d51c20f24",
       "size": 166151
     },
-    "assets/index-BXxZhopX.css": {
-      "sha256": "b6f1b12dd8242c962cfa4f548a41e724c59381665fb0013e8605d1bdbcfb0026",
-      "size": 61952
+    "assets/index-Cnhn7LQe.js": {
+      "sha256": "553e7e10376559ca2f3b091cbbe0115017be3722c332b38f798a56c1ee109a0e",
+      "size": 1037930
     },
-    "assets/index-Kd7No964.js": {
-      "sha256": "6f50e7ba083938f3ccf5638df13d6a0ac4c6ffeaa52fb5e45649edb7fb28d412",
-      "size": 1013707
+    "assets/index-D0Wf7bu0.css": {
+      "sha256": "42d29af9c691358a598877558a3314d1a62d4fbb0a61f69dd1c77e16b8c145bd",
+      "size": 70599
     },
     "assets/marx_games_splash_1797596766465-YdTcInf4.jpg": {
       "sha256": "762e51674e1fed2ceb984484d86a05f66509733aeb38ddb6942b2de0d12b1358",
       "size": 862361
     },
-    "assets/web-DrTyoZb5.js": {
-      "sha256": "1cc1333785151f7b81d91edd3d4f7eecc1f2126044d9259e466d67c64d4bba43",
+    "assets/web-BayaR4fs.js": {
+      "sha256": "724f61ec4b2d6f68c1e32c09d566ac198312bc0e3110f85c825ca67f1512f109",
       "size": 760
     },
     "index.html": {
-      "sha256": "cd29bac0f84252b7de73e07e7822ffe2162dc978f21b040c51a566050dade2ef",
+      "sha256": "0af4dc09fa0c9b549989114067b467bccb0f3319d82f5452a2fa0b72af4b7bd0",
       "size": 1403
     },
     "src/assets/images/marx_games_splash_1797596766465.jpg": {
