@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import { Activity, X } from 'lucide-react';
 import { GameHUD } from './components/GameHUD';
 import { GameOverModal } from './components/GameOverModal';
 import { KillOverlay } from './components/KillOverlay';
@@ -31,6 +32,7 @@ import {
   loadPlayerProfile,
 } from './game/profile';
 import {
+  DEFAULT_ENABLED_ROLES,
   GameOptions,
   HATS,
   HatId,
@@ -49,8 +51,10 @@ import {
   Role,
   SUIT_COLORS,
   TaskStation,
+  WinnerFaction,
   isCrewRole,
   isImpostorRole,
+  isNeutralRole,
 } from './game/types';
 
 type MenuView = 'main' | 'singleplayer' | 'multiplayer';
@@ -167,12 +171,7 @@ export default function App() {
       preferredRole: 'random',
       totalPlayers: 7,
       impostorCount: 1,
-      enabledRoles: {
-        sheriff: true,
-        engineer: true,
-        medic: true,
-        shapeshifter: true,
-      },
+      enabledRoles: { ...DEFAULT_ENABLED_ROLES },
     };
   });
 
@@ -184,13 +183,14 @@ export default function App() {
   const [activeTask, setActiveTask] = useState<TaskStation | null>(null);
   const [meeting, setMeeting] = useState<MeetingState | null>(null);
   const [gameOver, setGameOver] = useState<{
-    winner: 'crewmate' | 'impostor';
+    winner: WinnerFaction;
     reason: string;
   } | null>(null);
   const [lastExpReward, setLastExpReward] = useState<ExpRewardSummary | null>(null);
   const [roleBanner, setRoleBanner] = useState<Role | null>(null);
   const [killEvent, setKillEvent] = useState<KillCinematicEvent | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
+  const [vitalsOpen, setVitalsOpen] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
@@ -210,7 +210,7 @@ export default function App() {
   }, []);
 
   const finalizeMatchExp = useCallback(
-    (winner: 'crewmate' | 'impostor') => {
+    (winner: WinnerFaction) => {
       if (expAwardedRef.current) return;
       expAwardedRef.current = true;
       const engine = engineRef.current;
@@ -218,7 +218,9 @@ export default function App() {
       const playerRole = p?.role ?? 'crewmate';
       const won =
         (winner === 'crewmate' && isCrewRole(playerRole)) ||
-        (winner === 'impostor' && isImpostorRole(playerRole));
+        (winner === 'impostor' && isImpostorRole(playerRole)) ||
+        (winner === 'jester' && playerRole === 'jester') ||
+        (winner === 'executioner' && playerRole === 'executioner');
       const stats = engine?.getMatchStats() ?? { tasksDone: 0, killsDone: 0 };
       const { nextProfile, summary } = awardMatchExp({
         won,
@@ -309,12 +311,20 @@ export default function App() {
         const station = TASK_STATIONS.find((t) => t.id === taskId) ?? null;
         setWardrobeOpen(false);
         setMapOpen(false);
+        setVitalsOpen(false);
         setActiveTask(station);
       },
       onOpenWardrobe: () => {
         setActiveTask(null);
         setMapOpen(false);
+        setVitalsOpen(false);
         setWardrobeOpen(true);
+      },
+      onOpenVitals: () => {
+        setActiveTask(null);
+        setWardrobeOpen(false);
+        setMapOpen(false);
+        setVitalsOpen(true);
       },
       onTriggerMeeting: (reason, caller, body) => {
         const initialMeeting: MeetingState = {
@@ -334,6 +344,7 @@ export default function App() {
         setActiveTask(null);
         setWardrobeOpen(false);
         setMapOpen(false);
+        setVitalsOpen(false);
         setKillEvent(null);
         setMeeting(initialMeeting);
       },
@@ -341,6 +352,7 @@ export default function App() {
         setActiveTask(null);
         setWardrobeOpen(false);
         setMapOpen(false);
+        setVitalsOpen(false);
         setKillEvent(null);
         setMeeting(null);
         setGameOver({ winner, reason });
@@ -415,6 +427,7 @@ export default function App() {
         setMeeting(null);
         setActiveTask(null);
         setMapOpen(false);
+        setVitalsOpen(false);
         setWardrobeOpen(false);
         setKillEvent(null);
         engine.startMultiplayerGame(world, pid);
@@ -433,6 +446,7 @@ export default function App() {
           setActiveTask(null);
           setWardrobeOpen(false);
           setMapOpen(false);
+          setVitalsOpen(false);
           setKillEvent(null);
           setMeeting(world.meeting);
         } else {
@@ -443,6 +457,7 @@ export default function App() {
           setActiveTask(null);
           setWardrobeOpen(false);
           setMapOpen(false);
+          setVitalsOpen(false);
           setKillEvent(null);
           setMeeting(null);
           setGameOver({ winner: world.winner, reason: world.winReason });
@@ -455,6 +470,7 @@ export default function App() {
         setMeeting(null);
         setActiveTask(null);
         setMapOpen(false);
+        setVitalsOpen(false);
         setWardrobeOpen(false);
         engineRef.current?.returnToLobby();
       },
@@ -468,6 +484,9 @@ export default function App() {
           Boolean(payload.shieldBlocked)
         );
       },
+      onInspectResult: (text) => {
+        engineRef.current?.setInspectResult(text);
+      },
       onSabotageStarted: () => {
         soundEngine.playSabotagePulse();
       },
@@ -479,6 +498,7 @@ export default function App() {
           setMeeting(null);
           setActiveTask(null);
           setMapOpen(false);
+          setVitalsOpen(false);
           engineRef.current.returnToLobby();
         }
       },
@@ -635,6 +655,7 @@ export default function App() {
     setMeeting(null);
     setActiveTask(null);
     setMapOpen(false);
+    setVitalsOpen(false);
     setWardrobeOpen(false);
     engine.startGame(lobbyConfig);
     const p = engine.getPlayer();
@@ -649,6 +670,7 @@ export default function App() {
     setMeeting(null);
     setActiveTask(null);
     setMapOpen(false);
+    setVitalsOpen(false);
     setWardrobeOpen(false);
     if (engineRef.current?.mode === 'multiplayer') {
       if (mpRoom && mpPlayerId && mpRoom.hostId === mpPlayerId) {
@@ -864,6 +886,64 @@ export default function App() {
         />
       )}
 
+      {/* Scientist Vitals Monitor Modal */}
+      {vitalsOpen && hud && (phase === 'playing' || phase === 'task_modal') && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-xl border border-teal-500/50 bg-[#09121e] p-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-3">
+              <div className="flex items-center gap-2 text-teal-300 font-display font-bold text-base">
+                <Activity className="h-4 w-4" />
+                <span>Scientist Vitals Monitor</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVitalsOpen(false)}
+                className="rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 max-h-72 overflow-y-auto thin-scroll">
+              {hud.actorsSummary.map((a) => (
+                <div
+                  key={a.id}
+                  className={`flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs ${
+                    a.alive
+                      ? 'border-emerald-500/35 bg-emerald-950/20'
+                      : 'border-rose-500/40 bg-rose-950/25'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-sm"
+                      style={{ backgroundColor: a.color.hex }}
+                    />
+                    <span className="truncate font-semibold text-slate-100">
+                      {a.name}
+                      {a.isPlayer ? ' (You)' : ''}
+                    </span>
+                  </div>
+                  <span
+                    className={`shrink-0 font-bold text-[10px] tracking-wide ${
+                      a.alive ? 'text-emerald-300' : 'text-rose-400'
+                    }`}
+                  >
+                    {a.alive ? 'OK' : 'DEAD'}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setVitalsOpen(false)}
+              className="mt-3 w-full rounded-lg bg-teal-500 py-2 text-xs font-bold text-slate-950 hover:bg-teal-400"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Kill Slash / Shield Absorption Cinematic Overlay */}
       {killEvent && phase !== 'gameover' && (
         <KillOverlay event={killEvent} onDone={handleKillDone} />
@@ -876,7 +956,9 @@ export default function App() {
             className={`rounded-xl border px-6 py-3 text-center shadow-2xl ${
               isImpostorRole(roleBanner)
                 ? 'border-rose-500/60 bg-rose-950/95 text-rose-100'
-                : 'border-cyan-500/60 bg-[#091324]/95 text-cyan-100'
+                : isNeutralRole(roleBanner)
+                  ? 'border-fuchsia-500/60 bg-[#1a0d26]/95 text-fuchsia-100'
+                  : 'border-cyan-500/60 bg-[#091324]/95 text-cyan-100'
             }`}
           >
             <div

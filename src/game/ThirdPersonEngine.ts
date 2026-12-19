@@ -25,6 +25,7 @@ import {
 import { ProceduralTextures, createProceduralTextures } from './textures';
 import {
   CrewActor,
+  DEFAULT_ENABLED_ROLES,
   DeadBody,
   GameOptions,
   GamePhase,
@@ -44,6 +45,7 @@ import {
   SabotageState,
   SabotageType,
   VentNode,
+  WinnerFaction,
   isCrewRole,
   isImpostorRole,
 } from './types';
@@ -73,8 +75,9 @@ export interface EngineCallbacks {
     caller: CrewActor,
     body?: DeadBody
   ) => void;
-  onGameOver: (winner: 'crewmate' | 'impostor', reason: string) => void;
+  onGameOver: (winner: WinnerFaction, reason: string) => void;
   onKillCinematic?: (evt: KillCinematicEvent) => void;
+  onOpenVitals?: () => void;
   onMpMove?: (x: number, z: number, rotationY: number, walkPhase: number) => void;
   onMpCompleteTask?: (taskId: string) => void;
   onMpKill?: (targetId: string) => void;
@@ -129,8 +132,10 @@ export class ThirdPersonEngine {
   public sabotage: SabotageState = { type: null, timer: 0, fixedByPlayer: false };
   private sabotageCooldown = 12;
   private emergencyCooldown = 10;
-  private winner: 'crewmate' | 'impostor' | null = null;
+  private winner: WinnerFaction | null = null;
   private winReason = '';
+  private inspectResult: string | null = null;
+  private inspectResultTimer = 0;
   private totalTasksTarget = 0;
   private totalTasksCompleted = 0;
   private playerKillsCount = 0;
@@ -406,52 +411,63 @@ export class ThirdPersonEngine {
     const total = Math.max(5, Math.min(9, config.totalPlayers));
     const impCount = Math.min(config.impostorCount, total >= 7 ? 2 : 1);
 
-    // Build full role deck honoring enabled Special Roles
-    const enabled = config.enabledRoles ?? {
-      sheriff: true,
-      engineer: true,
-      medic: true,
-      shapeshifter: true,
-    };
+    // Build full role deck honoring all enabled Special & Neutral Roles
+    const enabled = config.enabledRoles ?? DEFAULT_ENABLED_ROLES;
+
+    const impPool: Role[] = [];
+    if (enabled.shapeshifter) impPool.push('shapeshifter');
+    if (enabled.viper) impPool.push('viper');
+    if (enabled.phantom) impPool.push('phantom');
+    impPool.sort(() => Math.random() - 0.5);
 
     const impDeck: Role[] = [];
-    if (enabled.shapeshifter && impCount >= 1) {
-      impDeck.push('shapeshifter');
+    for (const r of impPool) {
+      if (impDeck.length < impCount) impDeck.push(r);
     }
     while (impDeck.length < impCount) {
       impDeck.push('impostor');
     }
 
-    const crewCountNeeded = total - impDeck.length;
+    const neutralPool: Role[] = [];
+    if (enabled.jester) neutralPool.push('jester');
+    if (enabled.executioner && total >= 6) neutralPool.push('executioner');
+    neutralPool.sort(() => Math.random() - 0.5);
+
+    const neutralDeck: Role[] = [];
+    const maxNeutrals = total >= 7 ? 2 : 1;
+    for (const nr of neutralPool) {
+      if (neutralDeck.length < maxNeutrals) neutralDeck.push(nr);
+    }
+
+    const crewCountNeeded = Math.max(2, total - impDeck.length - neutralDeck.length);
+    const crewPool: Role[] = [];
+    if (enabled.sheriff) crewPool.push('sheriff');
+    if (enabled.medic) crewPool.push('medic');
+    if (enabled.engineer) crewPool.push('engineer');
+    if (enabled.scientist) crewPool.push('scientist');
+    if (enabled.detective) crewPool.push('detective');
+    if (enabled.snitch) crewPool.push('snitch');
+    if (enabled.guardian) crewPool.push('guardian');
+    crewPool.sort(() => Math.random() - 0.5);
+
     const crewDeck: Role[] = [];
-    if (enabled.sheriff && crewDeck.length < crewCountNeeded) crewDeck.push('sheriff');
-    if (enabled.medic && crewDeck.length < crewCountNeeded) crewDeck.push('medic');
-    if (enabled.engineer && crewDeck.length < crewCountNeeded) crewDeck.push('engineer');
+    for (const cr of crewPool) {
+      if (crewDeck.length < crewCountNeeded) crewDeck.push(cr);
+    }
     while (crewDeck.length < crewCountNeeded) {
       crewDeck.push('crewmate');
     }
 
-    const fullDeck = [...impDeck, ...crewDeck].sort(() => Math.random() - 0.5);
+    const fullDeck = [...impDeck, ...neutralDeck, ...crewDeck].slice(0, total).sort(() => Math.random() - 0.5);
     let playerRole: Role = fullDeck[0];
     if (config.preferredRole !== 'random') {
       const idx = fullDeck.indexOf(config.preferredRole);
       if (idx !== -1) {
         [fullDeck[0], fullDeck[idx]] = [fullDeck[idx], fullDeck[0]];
         playerRole = fullDeck[0];
-      } else if (isImpostorRole(config.preferredRole)) {
-        const impIdx = fullDeck.findIndex((r) => isImpostorRole(r));
-        if (impIdx !== -1) {
-          fullDeck[impIdx] = config.preferredRole;
-          [fullDeck[0], fullDeck[impIdx]] = [fullDeck[impIdx], fullDeck[0]];
-          playerRole = fullDeck[0];
-        }
       } else {
-        const crewIdx = fullDeck.findIndex((r) => isCrewRole(r));
-        if (crewIdx !== -1) {
-          fullDeck[crewIdx] = config.preferredRole;
-          [fullDeck[0], fullDeck[crewIdx]] = [fullDeck[crewIdx], fullDeck[0]];
-          playerRole = fullDeck[0];
-        }
+        fullDeck[0] = config.preferredRole;
+        playerRole = config.preferredRole;
       }
     }
 
@@ -576,6 +592,22 @@ export class ThirdPersonEngine {
       this.actorRigs.set(actor.id, rig);
     }
 
+    // Assign random Crewmate target for each Executioner
+    const crewActors = this.actors.filter((a) => isCrewRole(a.role));
+    for (const actor of this.actors) {
+      if (actor.role === 'executioner') {
+        const choices = crewActors.filter((c) => c.id !== actor.id);
+        if (choices.length > 0) {
+          actor.executionerTargetId =
+            choices[Math.floor(Math.random() * choices.length)].id;
+        } else {
+          actor.role = 'jester';
+        }
+      }
+    }
+    this.inspectResult = null;
+    this.inspectResultTimer = 0;
+
     this.recomputeTaskProgress();
     this.updateTaskBeacons();
     this.camYaw = Math.PI;
@@ -674,6 +706,9 @@ export class ThirdPersonEngine {
         prev.killCooldown = snap.killCooldown;
         prev.abilityCooldown = snap.abilityCooldown ?? 0;
         prev.shielded = Boolean(snap.shielded);
+        prev.invisibleTimer = snap.invisibleTimer ?? 0;
+        prev.hasKilledRecently = Boolean(snap.hasKilledRecently);
+        prev.executionerTargetId = snap.executionerTargetId ?? null;
         prev.disguisedAs = snap.disguisedAs ?? null;
         prev.disguiseTimer = snap.disguiseTimer ?? 0;
         prev.assignedTaskIds = snap.assignedTaskIds;
@@ -718,6 +753,9 @@ export class ThirdPersonEngine {
           killCooldown: snap.killCooldown,
           abilityCooldown: snap.abilityCooldown ?? 0,
           shielded: Boolean(snap.shielded),
+          invisibleTimer: snap.invisibleTimer ?? 0,
+          hasKilledRecently: Boolean(snap.hasKilledRecently),
+          executionerTargetId: snap.executionerTargetId ?? null,
           disguisedAs: snap.disguisedAs ?? null,
           disguiseTimer: snap.disguiseTimer ?? 0,
           path: [],
@@ -945,10 +983,48 @@ export class ThirdPersonEngine {
     this.emitHud();
   }
 
+  public setInspectResult(text: string) {
+    this.inspectResult = text;
+    this.inspectResultTimer = 6.5;
+    this.emitHud();
+  }
+
   public playerUseAbility() {
     const p = this.getPlayer();
-    if (!p || !p.alive || p.inVent || p.abilityCooldown > 0) return;
-    if (p.role !== 'medic' && p.role !== 'shapeshifter') return;
+    if (!p || p.inVent) return;
+
+    // Scientist opens Vitals Monitor anytime
+    if (p.role === 'scientist' && p.alive) {
+      soundEngine.playClick();
+      this.callbacks.onOpenVitals?.();
+      return;
+    }
+
+    if (p.abilityCooldown > 0) return;
+
+    // Phantom turns invisible [Q]
+    if (p.role === 'phantom' && p.alive) {
+      if (this.mode === 'multiplayer') {
+        soundEngine.playVent();
+        this.callbacks.onMpAbility?.('');
+        return;
+      }
+      p.invisibleTimer = 8;
+      p.abilityCooldown = 22;
+      soundEngine.playVent();
+      this.emitHud();
+      return;
+    }
+
+    if (!p.alive && p.role !== 'guardian') return;
+    if (
+      p.role !== 'medic' &&
+      p.role !== 'guardian' &&
+      p.role !== 'detective' &&
+      p.role !== 'shapeshifter'
+    ) {
+      return;
+    }
 
     const prompts = this.computePrompts(p);
     const target = prompts.nearestSpecialTarget;
@@ -960,10 +1036,18 @@ export class ThirdPersonEngine {
       return;
     }
 
-    if (p.role === 'medic') {
+    if (p.role === 'medic' || p.role === 'guardian') {
       target.shielded = true;
       p.abilityCooldown = 22;
       soundEngine.playTaskComplete();
+    } else if (p.role === 'detective') {
+      p.abilityCooldown = 14;
+      soundEngine.playClick();
+      this.setInspectResult(
+        target.hasKilledRecently
+          ? `${target.name}: Traces of blood detected! Suspect!`
+          : `${target.name}: Clean suit — no recent elimination trace.`
+      );
     } else if (p.role === 'shapeshifter') {
       this.applyDisguise(p, target);
       p.abilityCooldown = 26;
@@ -1130,6 +1214,25 @@ export class ThirdPersonEngine {
     if (ejectedActorId) {
       const target = this.actors.find((a) => a.id === ejectedActorId);
       if (target) {
+        if (target.role === 'jester') {
+          this.winner = 'jester';
+          this.winReason = `${target.name} (Jester) tricked the crew into ejecting them!`;
+          this.phase = 'gameover';
+          this.callbacks.onGameOver('jester', this.winReason);
+          this.emitHud();
+          return;
+        }
+        const execWinner = this.actors.find(
+          (a) => a.alive && a.role === 'executioner' && a.executionerTargetId === ejectedActorId
+        );
+        if (execWinner) {
+          this.winner = 'executioner';
+          this.winReason = `${execWinner.name} (Executioner) got their target ejected!`;
+          this.phase = 'gameover';
+          this.callbacks.onGameOver('executioner', this.winReason);
+          this.emitHud();
+          return;
+        }
         target.alive = false;
         const rig = this.actorRigs.get(target.id);
         if (rig) rig.group.visible = false;
@@ -1152,6 +1255,7 @@ export class ThirdPersonEngine {
       a.z = Math.cos(ang) * 5.2;
       a.inVent = false;
       a.currentVentId = null;
+      a.invisibleTimer = 0;
       a.sawKillById = null;
       a.sightings = [];
       if (a.disguisedAs) {
@@ -1188,8 +1292,18 @@ export class ThirdPersonEngine {
     }
 
     victim.alive = false;
+    killer.hasKilledRecently = true;
+    killer.invisibleTimer = 0;
     soundEngine.playKill();
     this.spawnKillEffect(victim.x, victim.z, killer, victim, false);
+
+    // Executioner turns into Jester if target dies before voting out
+    for (const a of this.actors) {
+      if (a.role === 'executioner' && a.executionerTargetId === victim.id) {
+        a.role = 'jester';
+        a.executionerTargetId = null;
+      }
+    }
 
     // Hide victim rig, spawn dead body mesh
     const rig = this.actorRigs.get(victim.id);
@@ -1205,6 +1319,7 @@ export class ThirdPersonEngine {
       rotationY: victim.rotationY,
       roomName: victim.currentRoomName,
       reported: false,
+      dissolveTimer: killer.role === 'viper' ? 10 : undefined,
     };
     this.bodies.push(body);
 
@@ -1338,11 +1453,17 @@ export class ThirdPersonEngine {
     }
 
     let nearestSpecialTarget: CrewActor | null = null;
-    if (p.alive && (p.role === 'medic' || p.role === 'shapeshifter')) {
-      let bestD = p.role === 'medic' ? 3.3 : 9.5;
+    if (
+      (p.alive || p.role === 'guardian') &&
+      (p.role === 'medic' ||
+        p.role === 'guardian' ||
+        p.role === 'detective' ||
+        p.role === 'shapeshifter')
+    ) {
+      let bestD = p.role === 'shapeshifter' ? 9.5 : 3.8;
       for (const other of this.actors) {
         if (!other.alive || other.id === p.id || other.inVent) continue;
-        if (p.role === 'medic' && other.shielded) continue;
+        if ((p.role === 'medic' || p.role === 'guardian') && other.shielded) continue;
         if (p.role === 'shapeshifter' && isImpostorRole(other.role)) continue;
         const d = Math.hypot(other.x - p.x, other.z - p.z);
         if (d < bestD && hasLineOfSight(p.x, p.z, other.x, other.z)) {
@@ -1484,6 +1605,13 @@ export class ThirdPersonEngine {
         continue;
       }
 
+      // Phantom invisibility cloak hides player from non-impostors
+      const isPhantomCloaked = Boolean(actor.invisibleTimer && actor.invisibleTimer > 0);
+      if (isPhantomCloaked && !actor.isPlayer && player && !isImpostorRole(player.role)) {
+        rig.group.visible = false;
+        continue;
+      }
+
       // Visibility during Lights Out sabotage (crewmates have tight vision radius)
       if (!actor.isPlayer && player && !playerSeesFar) {
         const dist = Math.hypot(actor.x - player.x, actor.z - player.z);
@@ -1492,6 +1620,12 @@ export class ThirdPersonEngine {
       } else {
         rig.group.visible = true;
       }
+
+      // Visual translucent shimmer when own/teammate Phantom is cloaked
+      rig.suitMat.transparent = isPhantomCloaked;
+      rig.suitMat.opacity = isPhantomCloaked ? 0.34 : 1.0;
+      rig.packMat.transparent = isPhantomCloaked;
+      rig.packMat.opacity = isPhantomCloaked ? 0.34 : 1.0;
 
       rig.group.position.x = THREE.MathUtils.damp(rig.group.position.x, actor.x, 22, dt);
       rig.group.position.z = THREE.MathUtils.damp(rig.group.position.z, actor.z, 22, dt);
@@ -1648,6 +1782,10 @@ export class ThirdPersonEngine {
 
     if (!this.paused && !document.hidden && (this.phase === 'playing' || (this.mode === 'multiplayer' && this.phase === 'task_modal'))) {
       const p = this.getPlayer();
+      if (this.inspectResultTimer > 0) {
+        this.inspectResultTimer = Math.max(0, this.inspectResultTimer - dt);
+        if (this.inspectResultTimer <= 0) this.inspectResult = null;
+      }
       if (this.mode === 'singleplayer') {
         if (p && p.killCooldown > 0) {
           p.killCooldown = Math.max(0, p.killCooldown - dt);
@@ -1656,6 +1794,9 @@ export class ThirdPersonEngine {
           p.abilityCooldown = Math.max(0, p.abilityCooldown - dt);
         }
         for (const a of this.actors) {
+          if (a.invisibleTimer && a.invisibleTimer > 0) {
+            a.invisibleTimer = Math.max(0, a.invisibleTimer - dt);
+          }
           if (a.disguisedAs && typeof a.disguiseTimer === 'number') {
             a.disguiseTimer = Math.max(0, a.disguiseTimer - dt);
             if (a.disguiseTimer <= 0) {
@@ -1664,6 +1805,23 @@ export class ThirdPersonEngine {
               if (rig) {
                 applyRigAppearance(rig, a.color, a.hatId, a.outfitId, a.petId);
               }
+            }
+          }
+        }
+        // Dissolve Viper acid bodies visually & remove at 0
+        for (let i = this.bodies.length - 1; i >= 0; i--) {
+          const b = this.bodies[i];
+          if (typeof b.dissolveTimer === 'number' && b.dissolveTimer > 0) {
+            b.dissolveTimer = Math.max(0, b.dissolveTimer - dt);
+            const bm = this.bodyMeshes.get(b.id);
+            if (bm) {
+              const s = Math.max(0.1, b.dissolveTimer / 10);
+              bm.scale.set(1, s, 1);
+            }
+            if (b.dissolveTimer <= 0) {
+              if (bm) this.scene.remove(bm);
+              this.bodyMeshes.delete(b.id);
+              this.bodies.splice(i, 1);
             }
           }
         }
@@ -1802,14 +1960,30 @@ export class ThirdPersonEngine {
         })
       : [];
 
+    const execTargetName =
+      p?.role === 'executioner' && p.executionerTargetId
+        ? this.actors.find((a) => a.id === p.executionerTargetId)?.name ?? null
+        : null;
+    const snitchDone =
+      p?.role === 'snitch' &&
+      p.assignedTaskIds.length > 0 &&
+      p.completedTaskIds.length >= p.assignedTaskIds.length;
+    const snitchRevealedImpostors = snitchDone
+      ? this.actors.filter((a) => a.alive && isImpostorRole(a.role)).map((a) => a.name)
+      : [];
+
     this.callbacks.onHudUpdate({
       phase: this.phase,
       playerRole: p?.role ?? 'crewmate',
       playerAlive: p?.alive ?? true,
       playerInVent: p?.inVent ?? false,
       playerShielded: Boolean(p?.shielded),
+      playerInvisibleTimer: p?.invisibleTimer ?? 0,
       playerDisguisedName: p?.disguisedAs?.name ?? null,
       playerDisguiseTimer: p?.disguiseTimer ?? 0,
+      executionerTargetName: execTargetName,
+      snitchRevealedImpostors,
+      inspectResult: this.inspectResult,
       playerRoomName: p?.currentRoomName ?? 'Cafeteria',
       playerPos: {
         x: p?.x ?? 0,

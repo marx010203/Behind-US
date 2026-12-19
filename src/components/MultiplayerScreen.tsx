@@ -573,30 +573,95 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       </div>
                     </div>
 
-                    <div>
-                      <div className="text-xs text-slate-400 mb-1.5">Special Roles</div>
+                    <div className="space-y-1.5">
+                      <div className="text-xs text-slate-400">Host Role Pool</div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">
+                        Crewmate Roles
+                      </div>
                       <div className="grid grid-cols-2 gap-1.5">
                         {(
                           [
+                            { key: 'engineer', label: 'Engineer' },
+                            { key: 'scientist', label: 'Scientist' },
+                            { key: 'detective', label: 'Detective' },
+                            { key: 'snitch', label: 'Snitch' },
+                            { key: 'guardian', label: 'Guardian' },
                             { key: 'sheriff', label: 'Sheriff' },
                             { key: 'medic', label: 'Medic' },
-                            { key: 'engineer', label: 'Engineer' },
-                            { key: 'shapeshifter', label: 'Shapeshifter' },
                           ] as const
                         ).map((r) => {
-                          const on = room.enabledRoles[r.key];
+                          const on = Boolean(room.enabledRoles[r.key]);
                           return (
                             <button
                               key={r.key}
                               type="button"
                               onClick={() => toggleRole(r.key)}
-                              className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs font-semibold ${
+                              className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${
                                 on
                                   ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100'
                                   : 'border-slate-800 bg-slate-900 text-slate-500'
                               }`}
                             >
                               <span>{r.label}</span>
+                              <span>{on ? 'ON' : 'OFF'}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="pt-1 text-[10px] font-semibold uppercase tracking-wider text-fuchsia-400">
+                        Neutral Roles
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { key: 'jester', label: 'Jester' },
+                            { key: 'executioner', label: 'Executioner' },
+                          ] as const
+                        ).map((r) => {
+                          const on = Boolean(room.enabledRoles[r.key]);
+                          return (
+                            <button
+                              key={r.key}
+                              type="button"
+                              onClick={() => toggleRole(r.key)}
+                              className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${
+                                on
+                                  ? 'border-fuchsia-400 bg-fuchsia-500/15 text-fuchsia-100'
+                                  : 'border-slate-800 bg-slate-900 text-slate-500'
+                              }`}
+                            >
+                              <span>{r.label}</span>
+                              <span>{on ? 'ON' : 'OFF'}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="pt-1 text-[10px] font-semibold uppercase tracking-wider text-rose-400">
+                        Impostor Roles
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { key: 'viper', label: 'Viper' },
+                            { key: 'shapeshifter', label: 'Shapeshifter' },
+                            { key: 'phantom', label: 'Phantom' },
+                          ] as const
+                        ).map((r) => {
+                          const on = Boolean(room.enabledRoles[r.key]);
+                          return (
+                            <button
+                              key={r.key}
+                              type="button"
+                              onClick={() => toggleRole(r.key)}
+                              className={`flex items-center justify-between rounded-md border px-2 py-1.5 text-[11px] font-semibold ${
+                                on
+                                  ? 'border-rose-400 bg-rose-500/15 text-rose-100'
+                                  : 'border-slate-800 bg-slate-900 text-slate-500'
+                              }`}
+                            >
+                              <span className="truncate pr-1">{r.label}</span>
                               <span>{on ? 'ON' : 'OFF'}</span>
                             </button>
                           );

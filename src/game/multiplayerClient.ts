@@ -129,6 +129,7 @@ export interface MultiplayerEvents {
   onWorldUpdate?: (world: MpWorldSnapshot) => void;
   onReturnedLobby?: (room: MpRoomState) => void;
   onKilled?: (payload: { victimId: string; killerId: string; shieldBlocked?: boolean }) => void;
+  onInspectResult?: (text: string) => void;
   onSabotageStarted?: (payload: { type: SabotageType }) => void;
   onLeft?: () => void;
   onError?: (message: string) => void;
@@ -215,6 +216,9 @@ export class MultiplayerClient {
             this.events.onKilled?.(
               msg.payload as { victimId: string; killerId: string; shieldBlocked?: boolean }
             );
+            break;
+          case 'mp:inspect_result':
+            this.events.onInspectResult?.(String(payload?.text || ''));
             break;
           case 'mp:sabotage_started':
             this.events.onSabotageStarted?.(msg.payload as { type: SabotageType });
@@ -339,7 +343,7 @@ export class MultiplayerClient {
     this.send('mp:kill', { targetId });
   }
 
-  public useAbility(targetId: string) {
+  public useAbility(targetId = '') {
     this.send('mp:ability', { targetId });
   }
 

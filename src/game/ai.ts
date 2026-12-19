@@ -138,8 +138,8 @@ export function updateAiBots(
       }
     }
 
-    // Medic Bot: shields an unshielded nearby crewmate
-    if (bot.role === 'medic' && bot.abilityCooldown <= 0) {
+    // Medic & Guardian Bots: shield an unshielded nearby crewmate
+    if ((bot.role === 'medic' || bot.role === 'guardian') && bot.abilityCooldown <= 0) {
       const ally = aliveActors.find(
         (a) => a.id !== bot.id && !a.shielded && Math.hypot(a.x - bot.x, a.z - bot.z) < 3.0
       );
@@ -163,8 +163,12 @@ export function updateAiBots(
       }
     }
 
-    // Impostor / Shapeshifter AI logic
+    // Impostor / Shapeshifter / Viper / Phantom AI logic
     if (isImpostorRole(bot.role)) {
+      if (bot.role === 'phantom' && bot.abilityCooldown <= 0 && Math.random() < dt * 0.05) {
+        bot.invisibleTimer = 8;
+        bot.abilityCooldown = 22;
+      }
       // Shapeshifter disguises occasionally before hunting
       if (bot.role === 'shapeshifter' && bot.abilityCooldown <= 0 && !bot.disguisedAs && Math.random() < dt * 0.06) {
         const sampleCrew = aliveActors.filter((a) => isCrewRole(a.role));
@@ -326,6 +330,25 @@ export function generateAiMeetingChat(
         senderName: bot.name,
         senderColor: bot.color.hex,
         text: pickRandom(lines),
+      });
+    } else if (bot.role === 'jester') {
+      messages.push({
+        id: `msg_${bot.id}_jest`,
+        senderId: bot.id,
+        senderName: bot.name,
+        senderColor: bot.color.hex,
+        text: `Okay maybe I was near the vent... vote me if you dare!`,
+      });
+    } else if (bot.role === 'executioner' && bot.executionerTargetId) {
+      const target = actors.find((a) => a.id === bot.executionerTargetId);
+      messages.push({
+        id: `msg_${bot.id}_exec`,
+        senderId: bot.id,
+        senderName: bot.name,
+        senderColor: bot.color.hex,
+        text: target
+          ? `I really think ${target.name} is acting suspicious near the body!`
+          : `Vote carefully this round.`,
       });
     } else {
       const recent = bot.sightings[bot.sightings.length - 1];

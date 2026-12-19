@@ -4,20 +4,34 @@ export type Role =
   | 'sheriff'
   | 'engineer'
   | 'medic'
-  | 'shapeshifter';
+  | 'scientist'
+  | 'detective'
+  | 'snitch'
+  | 'guardian'
+  | 'jester'
+  | 'executioner'
+  | 'shapeshifter'
+  | 'viper'
+  | 'phantom';
+
+export type WinnerFaction = 'crewmate' | 'impostor' | 'jester' | 'executioner';
 
 export function isImpostorRole(role: Role): boolean {
-  return role === 'impostor' || role === 'shapeshifter';
+  return role === 'impostor' || role === 'shapeshifter' || role === 'viper' || role === 'phantom';
+}
+
+export function isNeutralRole(role: Role): boolean {
+  return role === 'jester' || role === 'executioner';
 }
 
 export function isCrewRole(role: Role): boolean {
-  return !isImpostorRole(role);
+  return !isImpostorRole(role) && !isNeutralRole(role);
 }
 
 export interface RoleMeta {
   id: Role;
   name: string;
-  faction: 'crewmate' | 'impostor';
+  faction: 'crewmate' | 'impostor' | 'neutral';
   accent: string;
   summary: string;
 }
@@ -35,7 +49,7 @@ export const ROLE_META: Record<Role, RoleMeta> = {
     name: 'Sheriff',
     faction: 'crewmate',
     accent: '#facc15',
-    summary: 'Eliminate an Impostor with [F], but shooting an innocent eliminates you!',
+    summary: 'Shoot Impostors or Neutrals with [F], but shooting innocent Crew eliminates you!',
   },
   engineer: {
     id: 'engineer',
@@ -51,6 +65,48 @@ export const ROLE_META: Record<Role, RoleMeta> = {
     accent: '#10b981',
     summary: 'Protect a crewmate with a Shield [Q] to block an assassination.',
   },
+  scientist: {
+    id: 'scientist',
+    name: 'Scientist',
+    faction: 'crewmate',
+    accent: '#2dd4bf',
+    summary: 'Open the Vitals Monitor [Q] anytime to check who is Alive or Eliminated.',
+  },
+  detective: {
+    id: 'detective',
+    name: 'Detective',
+    faction: 'crewmate',
+    accent: '#60a5fa',
+    summary: 'Inspect a nearby player [Q] to check for recent elimination traces.',
+  },
+  snitch: {
+    id: 'snitch',
+    name: 'Snitch',
+    faction: 'crewmate',
+    accent: '#fbbf24',
+    summary: 'Finish all your tasks to reveal every living Impostor!',
+  },
+  guardian: {
+    id: 'guardian',
+    name: 'Guardian',
+    faction: 'crewmate',
+    accent: '#67e8f9',
+    summary: 'Cast a Guardian Barrier [Q] on a nearby ally to block the next kill.',
+  },
+  jester: {
+    id: 'jester',
+    name: 'Jester',
+    faction: 'neutral',
+    accent: '#ec4899',
+    summary: 'Act suspicious and get yourself voted out during a meeting to win solo!',
+  },
+  executioner: {
+    id: 'executioner',
+    name: 'Executioner',
+    faction: 'neutral',
+    accent: '#a78bfa',
+    summary: 'Get your assigned Target voted out in a meeting to win solo!',
+  },
   impostor: {
     id: 'impostor',
     name: 'Impostor',
@@ -65,14 +121,51 @@ export const ROLE_META: Record<Role, RoleMeta> = {
     accent: '#e11d48',
     summary: 'Disguise [Q] as a nearby crewmate to frame them after a kill!',
   },
+  viper: {
+    id: 'viper',
+    name: 'Viper',
+    faction: 'impostor',
+    accent: '#84cc16',
+    summary: 'Your kills leave dissolving acid bodies that vanish in 10 seconds!',
+  },
+  phantom: {
+    id: 'phantom',
+    name: 'Phantom',
+    faction: 'impostor',
+    accent: '#c084fc',
+    summary: 'Turn invisible [Q] for 8 seconds to ambush or escape unseen!',
+  },
 };
 
 export interface EnabledRolesConfig {
   sheriff: boolean;
   engineer: boolean;
   medic: boolean;
+  scientist: boolean;
+  detective: boolean;
+  snitch: boolean;
+  guardian: boolean;
+  jester: boolean;
+  executioner: boolean;
   shapeshifter: boolean;
+  viper: boolean;
+  phantom: boolean;
 }
+
+export const DEFAULT_ENABLED_ROLES: EnabledRolesConfig = {
+  sheriff: true,
+  engineer: true,
+  medic: true,
+  scientist: true,
+  detective: true,
+  snitch: true,
+  guardian: true,
+  jester: true,
+  executioner: true,
+  shapeshifter: true,
+  viper: true,
+  phantom: true,
+};
 
 export type GamePhase =
   | 'lobby'
@@ -268,6 +361,9 @@ export interface CrewActor {
   killCooldown: number;
   abilityCooldown: number;
   shielded?: boolean;
+  invisibleTimer?: number;
+  hasKilledRecently?: boolean;
+  executionerTargetId?: string | null;
   disguisedAs?: {
     actorId: string;
     name: string;
@@ -298,6 +394,7 @@ export interface DeadBody {
   rotationY: number;
   roomName: string;
   reported: boolean;
+  dissolveTimer?: number;
 }
 
 export type SabotageType = 'lights' | 'reactor' | null;
@@ -371,8 +468,12 @@ export interface HudSnapshot {
   playerAlive: boolean;
   playerInVent: boolean;
   playerShielded: boolean;
+  playerInvisibleTimer: number;
   playerDisguisedName: string | null;
   playerDisguiseTimer: number;
+  executionerTargetName: string | null;
+  snitchRevealedImpostors: string[];
+  inspectResult: string | null;
   playerRoomName: string;
   playerPos: { x: number; z: number; rotY: number };
   killCooldown: number;
@@ -396,7 +497,7 @@ export interface HudSnapshot {
     isPlayer: boolean;
   }[];
   bodiesCount: number;
-  winner: 'crewmate' | 'impostor' | null;
+  winner: WinnerFaction | null;
   winReason: string;
 }
 
@@ -458,6 +559,9 @@ export interface MpActorSnapshot {
   killCooldown: number;
   abilityCooldown: number;
   shielded?: boolean;
+  invisibleTimer?: number;
+  hasKilledRecently?: boolean;
+  executionerTargetId?: string | null;
   disguisedAs?: {
     actorId: string;
     name: string;
@@ -481,7 +585,7 @@ export interface MpWorldSnapshot {
   tasksCompleted: number;
   tasksTotal: number;
   meeting: MeetingState | null;
-  winner: 'crewmate' | 'impostor' | null;
+  winner: WinnerFaction | null;
   winReason: string;
 }
 

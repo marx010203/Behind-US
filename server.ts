@@ -11,6 +11,7 @@ import {
   resolveWallCollisions,
 } from './src/game/mapData.ts';
 import {
+  DEFAULT_ENABLED_ROLES,
   SUIT_COLORS,
   HATS,
   OUTFITS,
@@ -33,6 +34,7 @@ import type {
   Role,
   SabotageState,
   SabotageType,
+  WinnerFaction,
 } from './src/game/types.ts';
 
 interface ServerPlayer extends MpActorSnapshot {
@@ -54,7 +56,7 @@ interface ServerRoom {
   sabotageCooldown: number;
   emergencyCooldown: number;
   meeting: MeetingState | null;
-  winner: 'crewmate' | 'impostor' | null;
+  winner: WinnerFaction | null;
   winReason: string;
 }
 
@@ -187,6 +189,9 @@ function serializeWorldSnapshot(room: ServerRoom): MpWorldSnapshot {
       killCooldown: p.killCooldown,
       abilityCooldown: p.abilityCooldown,
       shielded: p.shielded,
+      invisibleTimer: p.invisibleTimer,
+      hasKilledRecently: p.hasKilledRecently,
+      executionerTargetId: p.executionerTargetId,
       disguisedAs: p.disguisedAs,
       disguiseTimer: p.disguiseTimer,
       assignedTaskIds: p.assignedTaskIds,
@@ -274,25 +279,54 @@ function startMatch(room: ServerRoom) {
 
   const impCount =
     list.length >= 4 ? Math.min(2, Math.max(1, room.impostorCount)) : 1;
-  const crewNeeded = list.length - impCount;
+  const remainingSlots = list.length - impCount;
+  const er = room.enabledRoles;
+
+  const enabledImpPool: Role[] = [];
+  if (er.shapeshifter) enabledImpPool.push('shapeshifter');
+  if (er.viper) enabledImpPool.push('viper');
+  if (er.phantom) enabledImpPool.push('phantom');
+  enabledImpPool.sort(() => Math.random() - 0.5);
 
   const impRoles: Role[] = [];
-  if (room.enabledRoles.shapeshifter && impCount >= 1) {
-    impRoles.push('shapeshifter');
+  for (const r of enabledImpPool) {
+    if (impRoles.length < impCount) impRoles.push(r);
   }
   while (impRoles.length < impCount) {
     impRoles.push('impostor');
   }
 
+  const neutralRoles: Role[] = [];
+  const enabledNeutralPool: Role[] = [];
+  if (er.jester) enabledNeutralPool.push('jester');
+  if (er.executioner && list.length >= 4) enabledNeutralPool.push('executioner');
+  enabledNeutralPool.sort(() => Math.random() - 0.5);
+  for (const nr of enabledNeutralPool) {
+    if (neutralRoles.length < Math.max(0, remainingSlots - 1)) {
+      neutralRoles.push(nr);
+    }
+  }
+
+  const crewNeeded = remainingSlots - neutralRoles.length;
+  const enabledCrewPool: Role[] = [];
+  if (er.sheriff) enabledCrewPool.push('sheriff');
+  if (er.engineer) enabledCrewPool.push('engineer');
+  if (er.medic) enabledCrewPool.push('medic');
+  if (er.scientist) enabledCrewPool.push('scientist');
+  if (er.detective) enabledCrewPool.push('detective');
+  if (er.snitch) enabledCrewPool.push('snitch');
+  if (er.guardian) enabledCrewPool.push('guardian');
+  enabledCrewPool.sort(() => Math.random() - 0.5);
+
   const crewRoles: Role[] = [];
-  if (room.enabledRoles.sheriff && crewRoles.length < crewNeeded) crewRoles.push('sheriff');
-  if (room.enabledRoles.medic && crewRoles.length < crewNeeded) crewRoles.push('medic');
-  if (room.enabledRoles.engineer && crewRoles.length < crewNeeded) crewRoles.push('engineer');
+  for (const cr of enabledCrewPool) {
+    if (crewRoles.length < crewNeeded) crewRoles.push(cr);
+  }
   while (crewRoles.length < crewNeeded) {
     crewRoles.push('crewmate');
   }
 
-  const roleDeck = [...impRoles, ...crewRoles].sort(() => Math.random() - 0.5);
+  const roleDeck = [...impRoles, ...neutralRoles, ...crewRoles].sort(() => Math.random() - 0.5);
   const shuffledPlayers = [...list].sort(() => Math.random() - 0.5);
   const taskIds = TASK_STATIONS.map((t) => t.id);
 
@@ -313,13 +347,36 @@ function startMatch(room: ServerRoom) {
     p.inVent = false;
     p.currentVentId = null;
     p.killCooldown = isImpostorRole(assignedRole) || assignedRole === 'sheriff' ? 12 : 0;
-    p.abilityCooldown = assignedRole === 'medic' || assignedRole === 'shapeshifter' ? 10 : 0;
+    p.abilityCooldown =
+      assignedRole === 'medic' ||
+      assignedRole === 'guardian' ||
+      assignedRole === 'detective' ||
+      assignedRole === 'shapeshifter' ||
+      assignedRole === 'phantom'
+        ? 10
+        : 0;
     p.shielded = false;
+    p.invisibleTimer = 0;
+    p.hasKilledRecently = false;
+    p.executionerTargetId = null;
     p.disguisedAs = null;
     p.disguiseTimer = 0;
     p.assignedTaskIds = pickedTasks;
     p.completedTaskIds = [];
   });
+
+  // Assign random Crewmate target to each Executioner
+  const crewList = list.filter((p) => isCrewRole(p.role));
+  for (const p of list) {
+    if (p.role === 'executioner') {
+      if (crewList.length > 0) {
+        const tgt = crewList[Math.floor(Math.random() * crewList.length)];
+        p.executionerTargetId = tgt.id;
+      } else {
+        p.role = 'jester';
+      }
+    }
+  }
 
   room.phase = 'playing';
   room.bodies = [];
@@ -448,10 +505,41 @@ function tallyMeetingVotes(room: ServerRoom) {
 }
 
 function finishMeeting(room: ServerRoom) {
+  const ejectedId = room.meeting?.ejectedId ?? null;
   room.meeting = null;
+
+  // Check Neutral Solo Victory: Jester voted out!
+  if (ejectedId) {
+    const ejected = room.players.get(ejectedId);
+    if (ejected && ejected.role === 'jester') {
+      room.phase = 'gameover';
+      room.winner = 'jester';
+      room.winReason = `${ejected.name} (Jester) tricked the crew into ejecting them!`;
+      broadcastRoomState(room);
+      broadcastWorldSnapshot(room);
+      broadcastPublicRoomsFn?.();
+      return;
+    }
+
+    // Check Neutral Solo Victory: Executioner's target voted out!
+    const execWinner = Array.from(room.players.values()).find(
+      (p) => p.alive && p.role === 'executioner' && p.executionerTargetId === ejectedId
+    );
+    if (execWinner) {
+      room.phase = 'gameover';
+      room.winner = 'executioner';
+      room.winReason = `${execWinner.name} (Executioner) got their target ejected!`;
+      broadcastRoomState(room);
+      broadcastWorldSnapshot(room);
+      broadcastPublicRoomsFn?.();
+      return;
+    }
+  }
+
   room.phase = 'playing';
   room.emergencyCooldown = 12;
   for (const p of room.players.values()) {
+    p.invisibleTimer = 0;
     if (isImpostorRole(p.role) || p.role === 'sheriff') {
       p.killCooldown = Math.max(p.killCooldown, 10);
     }
@@ -533,13 +621,35 @@ setInterval(() => {
         if ((isImpostorRole(p.role) || p.role === 'sheriff') && p.alive && !p.inVent) {
           p.killCooldown = Math.max(0, p.killCooldown - dt);
         }
-        if ((p.role === 'medic' || p.role === 'shapeshifter') && p.alive && !p.inVent) {
+        if (
+          (p.role === 'medic' ||
+            p.role === 'guardian' ||
+            p.role === 'detective' ||
+            p.role === 'shapeshifter' ||
+            p.role === 'phantom') &&
+          !p.inVent &&
+          (p.alive || p.role === 'guardian')
+        ) {
           p.abilityCooldown = Math.max(0, p.abilityCooldown - dt);
+        }
+        if (p.invisibleTimer && p.invisibleTimer > 0) {
+          p.invisibleTimer = Math.max(0, p.invisibleTimer - dt);
         }
         if (p.disguisedAs && typeof p.disguiseTimer === 'number') {
           p.disguiseTimer = Math.max(0, p.disguiseTimer - dt);
           if (p.disguiseTimer <= 0) {
             p.disguisedAs = null;
+          }
+        }
+      }
+
+      // Dissolve Viper acid bodies after timer hits 0
+      for (let i = room.bodies.length - 1; i >= 0; i--) {
+        const b = room.bodies[i];
+        if (typeof b.dissolveTimer === 'number' && b.dissolveTimer > 0) {
+          b.dissolveTimer = Math.max(0, b.dissolveTimer - dt);
+          if (b.dissolveTimer <= 0) {
+            room.bodies.splice(i, 1);
           }
         }
       }
@@ -695,12 +805,7 @@ async function startServer() {
           isPublic: payload.isPublic !== false,
           createdAt: Date.now(),
           impostorCount: 1,
-          enabledRoles: {
-            sheriff: true,
-            engineer: true,
-            medic: true,
-            shapeshifter: true,
-          },
+          enabledRoles: { ...DEFAULT_ENABLED_ROLES },
           players: new Map([[playerId, player]]),
           bodies: [],
           sabotage: { type: null, timer: 0, fixedByPlayer: false },
@@ -814,13 +919,12 @@ async function startServer() {
         }
         if (payload.enabledRoles && typeof payload.enabledRoles === 'object') {
           const er = payload.enabledRoles as Partial<EnabledRolesConfig>;
-          room.enabledRoles = {
-            sheriff: er.sheriff !== undefined ? Boolean(er.sheriff) : room.enabledRoles.sheriff,
-            engineer: er.engineer !== undefined ? Boolean(er.engineer) : room.enabledRoles.engineer,
-            medic: er.medic !== undefined ? Boolean(er.medic) : room.enabledRoles.medic,
-            shapeshifter:
-              er.shapeshifter !== undefined ? Boolean(er.shapeshifter) : room.enabledRoles.shapeshifter,
-          };
+          const keys = Object.keys(DEFAULT_ENABLED_ROLES) as (keyof EnabledRolesConfig)[];
+          const next = { ...room.enabledRoles };
+          for (const k of keys) {
+            if (er[k] !== undefined) next[k] = Boolean(er[k]);
+          }
+          room.enabledRoles = next;
         }
         broadcastRoomState(room);
         broadcastPublicRooms();
@@ -881,19 +985,41 @@ async function startServer() {
       }
 
       if (type === 'mp:ability' && room.phase === 'playing') {
-        if (!player.alive || player.inVent || player.abilityCooldown > 0) return;
+        if (player.inVent || player.abilityCooldown > 0) return;
+
+        // Phantom Cloak: self-activated invisibility
+        if (player.role === 'phantom' && player.alive) {
+          player.invisibleTimer = 8;
+          player.abilityCooldown = 22;
+          broadcastWorldSnapshot(room);
+          return;
+        }
+
+        if (!player.alive && player.role !== 'guardian') return;
         const targetId = String(payload.targetId || '');
         const target = room.players.get(targetId);
         if (!target || !target.alive || target.id === player.id) return;
 
-        if (player.role === 'medic' && !target.shielded) {
+        if ((player.role === 'medic' || player.role === 'guardian') && !target.shielded) {
           const dist = Math.hypot(player.x - target.x, player.z - target.z);
-          if (dist <= 4.5) {
+          if (dist <= 4.8) {
             target.shielded = true;
             player.abilityCooldown = 22;
             broadcastWorldSnapshot(room);
           }
-        } else if (player.role === 'shapeshifter' && isCrewRole(target.role)) {
+        } else if (player.role === 'detective' && player.alive) {
+          const dist = Math.hypot(player.x - target.x, player.z - target.z);
+          if (dist <= 4.5) {
+            player.abilityCooldown = 14;
+            const sus = Boolean(target.hasKilledRecently);
+            sendJson(ws, 'mp:inspect_result', {
+              text: sus
+                ? `${target.name}: Traces of blood detected! Suspect!`
+                : `${target.name}: Clean suit — no recent elimination trace.`,
+            });
+            broadcastWorldSnapshot(room);
+          }
+        } else if (player.role === 'shapeshifter' && player.alive && isCrewRole(target.role)) {
           player.disguisedAs = {
             actorId: target.id,
             name: target.name,
@@ -965,7 +1091,17 @@ async function startServer() {
         target.alive = false;
         player.x = target.x;
         player.z = target.z;
+        player.hasKilledRecently = true;
+        player.invisibleTimer = 0;
         player.killCooldown = isSheriff ? 22 : 20;
+
+        // If an Executioner's target gets killed (not voted out), convert Executioner into Jester!
+        for (const p of room.players.values()) {
+          if (p.role === 'executioner' && p.executionerTargetId === target.id) {
+            p.role = 'jester';
+            p.executionerTargetId = null;
+          }
+        }
 
         const targetSuit = SUIT_COLORS.find((c) => c.id === target.colorId) ?? SUIT_COLORS[0];
         const body: DeadBody = {
@@ -978,6 +1114,7 @@ async function startServer() {
           rotationY: target.rotationY,
           roomName: target.currentRoomName,
           reported: false,
+          dissolveTimer: player.role === 'viper' ? 10 : undefined,
         };
         room.bodies.push(body);
         broadcastEvent(room, 'mp:killed', {

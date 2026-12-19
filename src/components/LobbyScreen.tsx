@@ -186,30 +186,45 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <span className="block text-xs font-medium text-slate-400 mb-1.5">
               Your Preferred Role
             </span>
-            <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-900 p-1 border border-slate-800">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1 rounded-lg bg-slate-900 p-1 border border-slate-800">
               {(
                 [
                   { id: 'random', label: 'Random' },
                   { id: 'crewmate', label: 'Crew' },
+                  { id: 'engineer', label: 'Engineer' },
                   { id: 'sheriff', label: 'Sheriff' },
                   { id: 'medic', label: 'Medic' },
-                  { id: 'engineer', label: 'Engineer' },
+                  { id: 'scientist', label: 'Scientist' },
+                  { id: 'detective', label: 'Detective' },
+                  { id: 'snitch', label: 'Snitch' },
+                  { id: 'guardian', label: 'Guardian' },
+                  { id: 'jester', label: 'Jester' },
+                  { id: 'executioner', label: 'Exec.' },
                   { id: 'impostor', label: 'Impostor' },
+                  { id: 'viper', label: 'Viper' },
                   { id: 'shapeshifter', label: 'Shifter' },
+                  { id: 'phantom', label: 'Phantom' },
                 ] as { id: 'random' | Role; label: string }[]
               ).map((opt) => {
                 const active = config.preferredRole === opt.id;
-                const impSide = opt.id === 'impostor' || opt.id === 'shapeshifter';
+                const impSide =
+                  opt.id === 'impostor' ||
+                  opt.id === 'shapeshifter' ||
+                  opt.id === 'viper' ||
+                  opt.id === 'phantom';
+                const neutralSide = opt.id === 'jester' || opt.id === 'executioner';
                 return (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => onChange({ ...config, preferredRole: opt.id })}
-                    className={`rounded-md py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`rounded-md py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
                       active
                         ? impSide
                           ? 'bg-rose-600 text-white'
-                          : 'bg-cyan-600 text-white'
+                          : neutralSide
+                            ? 'bg-fuchsia-600 text-white'
+                            : 'bg-cyan-600 text-white'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
@@ -220,37 +235,105 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
           </div>
 
-          {/* Enable / Disable Special Roles for Bots & Random Pool */}
-          <div>
-            <span className="block text-xs font-medium text-slate-400 mb-1.5">
-              Special Roles in Match
+          {/* Enable / Disable Host Roles grouped by Faction */}
+          <div className="space-y-2">
+            <span className="block text-xs font-medium text-slate-400">
+              Host Role Pool (Crew · Neutral · Impostor)
             </span>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  { key: 'sheriff', label: 'Sheriff' },
-                  { key: 'medic', label: 'Medic' },
-                  { key: 'engineer', label: 'Engineer' },
-                  { key: 'shapeshifter', label: 'Shapeshifter' },
-                ] as const
-              ).map((r) => {
-                const on = config.enabledRoles[r.key];
-                return (
-                  <button
-                    key={r.key}
-                    type="button"
-                    onClick={() => toggleRole(r.key)}
-                    className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs font-semibold ${
-                      on
-                        ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100'
-                        : 'border-slate-800 bg-slate-900 text-slate-500'
-                    }`}
-                  >
-                    <span>{r.label}</span>
-                    <span>{on ? 'ON' : 'OFF'}</span>
-                  </button>
-                );
-              })}
+
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">
+                Crewmate Roles
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { key: 'engineer', label: 'Engineer' },
+                    { key: 'scientist', label: 'Scientist' },
+                    { key: 'detective', label: 'Detective' },
+                    { key: 'snitch', label: 'Snitch' },
+                    { key: 'guardian', label: 'Guardian' },
+                    { key: 'sheriff', label: 'Sheriff' },
+                    { key: 'medic', label: 'Medic' },
+                  ] as const
+                ).map((r) => {
+                  const on = config.enabledRoles[r.key];
+                  return (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() => toggleRole(r.key)}
+                      className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${
+                        on
+                          ? 'border-cyan-400 bg-cyan-500/15 text-cyan-100'
+                          : 'border-slate-800 bg-slate-900 text-slate-500'
+                      }`}
+                    >
+                      <span>{r.label}</span>
+                      <span>{on ? 'ON' : 'OFF'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pt-1 text-[10px] font-semibold uppercase tracking-wider text-fuchsia-400">
+                Neutral Roles
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { key: 'jester', label: 'Jester' },
+                    { key: 'executioner', label: 'Executioner' },
+                  ] as const
+                ).map((r) => {
+                  const on = config.enabledRoles[r.key];
+                  return (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() => toggleRole(r.key)}
+                      className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11px] font-semibold ${
+                        on
+                          ? 'border-fuchsia-400 bg-fuchsia-500/15 text-fuchsia-100'
+                          : 'border-slate-800 bg-slate-900 text-slate-500'
+                      }`}
+                    >
+                      <span>{r.label}</span>
+                      <span>{on ? 'ON' : 'OFF'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pt-1 text-[10px] font-semibold uppercase tracking-wider text-rose-400">
+                Impostor Roles
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { key: 'viper', label: 'Viper' },
+                    { key: 'shapeshifter', label: 'Shapeshifter' },
+                    { key: 'phantom', label: 'Phantom' },
+                  ] as const
+                ).map((r) => {
+                  const on = config.enabledRoles[r.key];
+                  return (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() => toggleRole(r.key)}
+                      className={`flex items-center justify-between rounded-md border px-2 py-1.5 text-[11px] font-semibold ${
+                        on
+                          ? 'border-rose-400 bg-rose-500/15 text-rose-100'
+                          : 'border-slate-800 bg-slate-900 text-slate-500'
+                      }`}
+                    >
+                      <span className="truncate pr-1">{r.label}</span>
+                      <span>{on ? 'ON' : 'OFF'}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

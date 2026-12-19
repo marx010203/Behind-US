@@ -201,14 +201,18 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                       {ejectedActor.name} was{' '}
                       <span
                         className={
-                          isImpostorRole(ejectedActor.role)
+                          ROLE_META[ejectedActor.role].faction === 'impostor'
                             ? 'font-bold text-rose-400'
-                            : 'font-bold text-cyan-300'
+                            : ROLE_META[ejectedActor.role].faction === 'neutral'
+                              ? 'font-bold text-fuchsia-300'
+                              : 'font-bold text-cyan-300'
                         }
                       >
-                        {isImpostorRole(ejectedActor.role)
+                        {ROLE_META[ejectedActor.role].faction === 'impostor'
                           ? `an Impostor (${ROLE_META[ejectedActor.role].name})`
-                          : `a Crewmate (${ROLE_META[ejectedActor.role].name})`}
+                          : ROLE_META[ejectedActor.role].faction === 'neutral'
+                            ? `a Neutral (${ROLE_META[ejectedActor.role].name})`
+                            : `a Crewmate (${ROLE_META[ejectedActor.role].name})`}
                       </span>
                       .
                     </p>

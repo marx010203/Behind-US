@@ -4,12 +4,13 @@ import { ExpRewardSummary, getLevelProgress } from '../game/profile';
 import {
   HudSnapshot,
   ROLE_META,
+  WinnerFaction,
   isCrewRole,
   isImpostorRole,
 } from '../game/types';
 
 interface GameOverModalProps {
-  winner: 'crewmate' | 'impostor';
+  winner: WinnerFaction;
   winReason: string;
   hud: HudSnapshot;
   expReward?: ExpRewardSummary | null;
@@ -33,8 +34,19 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 }) => {
   const playerWon =
     (winner === 'crewmate' && isCrewRole(hud.playerRole)) ||
-    (winner === 'impostor' && isImpostorRole(hud.playerRole));
+    (winner === 'impostor' && isImpostorRole(hud.playerRole)) ||
+    (winner === 'jester' && hud.playerRole === 'jester') ||
+    (winner === 'executioner' && hud.playerRole === 'executioner');
   const levelInfo = getLevelProgress(totalExp);
+
+  const headline =
+    winner === 'jester'
+      ? 'Jester Wins!'
+      : winner === 'executioner'
+        ? 'Executioner Wins!'
+        : winner === 'crewmate'
+          ? 'Crewmates Prevail'
+          : 'Impostors Take the Station';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 overflow-y-auto">
@@ -42,6 +54,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-xl border border-slate-700 bg-slate-900">
           {winner === 'crewmate' ? (
             <ShieldCheck className="h-8 w-8 text-cyan-400" />
+          ) : winner === 'jester' || winner === 'executioner' ? (
+            <Sparkles className="h-8 w-8 text-fuchsia-400" />
           ) : (
             <Skull className="h-8 w-8 text-rose-400" />
           )}
@@ -54,9 +68,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         >
           {playerWon ? 'Victory' : 'Defeat'}
         </h2>
-        <p className="mt-1 text-sm font-semibold text-slate-200">
-          {winner === 'crewmate' ? 'Crewmates Prevail' : 'Impostors Take the Station'}
-        </p>
+        <p className="mt-1 text-sm font-semibold text-slate-200">{headline}</p>
         <p className="mt-1.5 text-xs text-slate-400">{winReason}</p>
 
         {/* Match EXP Earned Card */}

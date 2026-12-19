@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Check,
   ChevronDown,
@@ -7,13 +8,16 @@ import {
   Crosshair,
   Eye,
   Flame,
+  Ghost,
   LightbulbOff,
   Map as MapIcon,
   Megaphone,
   RotateCcw,
+  Search,
   Shield,
   Skull,
   Sparkles,
+  Target,
   Volume2,
   VolumeX,
   Wrench,
@@ -83,7 +87,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const isCrew = isCrewRole(hud.playerRole);
   const isSheriff = hud.playerRole === 'sheriff';
   const isMedic = hud.playerRole === 'medic';
+  const isGuardian = hud.playerRole === 'guardian';
+  const isScientist = hud.playerRole === 'scientist';
+  const isDetective = hud.playerRole === 'detective';
   const isShapeshifter = hud.playerRole === 'shapeshifter';
+  const isPhantom = hud.playerRole === 'phantom';
+  const isJester = hud.playerRole === 'jester';
   const canVentRole = isImp || hud.playerRole === 'engineer';
   const roleMeta = ROLE_META[hud.playerRole];
 
@@ -149,12 +158,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     Boolean(hud.prompts.nearestVictim);
   const canVent =
     canVentRole && hud.playerAlive && (hud.playerInVent || Boolean(hud.prompts.nearestVent));
+  const hasSpecialButton =
+    isMedic || isGuardian || isScientist || isDetective || isShapeshifter || isPhantom;
+  const showSpecialButton = hasSpecialButton && (hud.playerAlive || isGuardian);
   const canAbility =
-    (isMedic || isShapeshifter) &&
-    hud.playerAlive &&
     !hud.playerInVent &&
     hud.abilityCooldown <= 0 &&
-    Boolean(hud.prompts.nearestSpecialTarget);
+    (isScientist
+      ? hud.playerAlive
+      : isPhantom
+        ? hud.playerAlive
+        : isGuardian
+          ? Boolean(hud.prompts.nearestSpecialTarget)
+          : hud.playerAlive &&
+            (isMedic || isDetective || isShapeshifter) &&
+            Boolean(hud.prompts.nearestSpecialTarget));
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 md:p-5">
@@ -176,8 +194,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
             {hud.playerShielded && (
               <div className="mt-1.5 flex items-center gap-1.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 px-2 py-1 text-[11px] font-semibold text-emerald-300">
-                <Shield className="h-3 w-3" />
-                <span>Protected by Medic Shield</span>
+                <Shield className="h-3 w-3 shrink-0" />
+                <span>Protected by Shield</span>
+              </div>
+            )}
+
+            {hud.playerInvisibleTimer > 0 && (
+              <div className="mt-1.5 flex items-center justify-between rounded-md bg-purple-500/20 border border-purple-400/50 px-2 py-1 text-[11px] font-semibold text-purple-200">
+                <span className="flex items-center gap-1.5">
+                  <Ghost className="h-3 w-3 shrink-0" />
+                  <span>Phantom Cloak</span>
+                </span>
+                <span className="font-mono-num">{Math.ceil(hud.playerInvisibleTimer)}s</span>
               </div>
             )}
 
@@ -185,6 +213,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <div className="mt-1.5 flex items-center justify-between rounded-md bg-fuchsia-500/15 border border-fuchsia-500/40 px-2 py-1 text-[11px] font-semibold text-fuchsia-200">
                 <span>Disguised: {hud.playerDisguisedName}</span>
                 <span className="font-mono-num">{Math.ceil(hud.playerDisguiseTimer)}s</span>
+              </div>
+            )}
+
+            {isJester && (
+              <div className="mt-1.5 flex items-center gap-1.5 rounded-md bg-pink-500/15 border border-pink-500/40 px-2 py-1 text-[11px] font-semibold text-pink-200">
+                <Sparkles className="h-3 w-3 shrink-0" />
+                <span>Get voted out in a meeting to win!</span>
+              </div>
+            )}
+
+            {hud.executionerTargetName && (
+              <div className="mt-1.5 flex items-center gap-1.5 rounded-md bg-violet-500/15 border border-violet-500/40 px-2 py-1 text-[11px] font-semibold text-violet-200">
+                <Target className="h-3 w-3 shrink-0" />
+                <span>Target: {hud.executionerTargetName} (vote out)</span>
+              </div>
+            )}
+
+            {hud.snitchRevealedImpostors.length > 0 && (
+              <div className="mt-1.5 rounded-md bg-amber-500/15 border border-amber-500/50 px-2 py-1 text-[11px] font-semibold text-amber-200">
+                Impostors: {hud.snitchRevealedImpostors.join(', ')}
               </div>
             )}
 
@@ -234,19 +282,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </div>
 
-        {/* Center Sabotage Alert */}
-        {hud.sabotage.type && (
-          <div className="pointer-events-auto rounded-xl border border-rose-500/60 bg-rose-950/92 px-4 py-2.5 text-center shadow-xl">
-            <div className="flex items-center justify-center gap-2 font-display text-sm font-bold text-rose-200">
-              <AlertTriangle className="h-4 w-4 text-rose-400" />
-              <span>
-                {hud.sabotage.type === 'reactor'
-                  ? `Reactor Meltdown in ${Math.ceil(hud.sabotage.timer)}s — Stabilize in Reactor`
-                  : 'Power Grid Sabotaged — Restore Breakers in Electrical'}
-              </span>
+        {/* Center Sabotage / Detective Inspection Alert */}
+        <div className="flex flex-col items-center gap-2">
+          {hud.sabotage.type && (
+            <div className="pointer-events-auto rounded-xl border border-rose-500/60 bg-rose-950/92 px-4 py-2.5 text-center shadow-xl">
+              <div className="flex items-center justify-center gap-2 font-display text-sm font-bold text-rose-200">
+                <AlertTriangle className="h-4 w-4 text-rose-400" />
+                <span>
+                  {hud.sabotage.type === 'reactor'
+                    ? `Reactor Meltdown in ${Math.ceil(hud.sabotage.timer)}s — Stabilize in Reactor`
+                    : 'Power Grid Sabotaged — Restore Breakers in Electrical'}
+                </span>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+          {hud.inspectResult && (
+            <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-sky-400/60 bg-[#07182b]/95 px-4 py-2 text-center shadow-xl">
+              <Search className="h-4 w-4 shrink-0 text-sky-300" />
+              <span className="text-xs font-bold text-sky-100">{hud.inspectResult}</span>
+            </div>
+          )}
+        </div>
 
         {/* Top-Right: Tactical Mini-Map */}
         <div className="pointer-events-auto flex flex-col items-end gap-2">
@@ -435,8 +491,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </button>
             )}
 
-            {/* Medic Shield / Shapeshifter Disguise [Q] */}
-            {(isMedic || isShapeshifter) && hud.playerAlive && (
+            {/* Role Special Ability [Q] */}
+            {showSpecialButton && (
               <button
                 type="button"
                 disabled={!canAbility}
@@ -445,23 +501,57 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   canAbility
                     ? isMedic
                       ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                      : 'bg-fuchsia-600 text-white hover:bg-fuchsia-500'
+                      : isGuardian
+                        ? 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+                        : isScientist
+                          ? 'bg-teal-400 text-slate-950 hover:bg-teal-300'
+                          : isDetective
+                            ? 'bg-blue-500 text-white hover:bg-blue-400'
+                            : isPhantom
+                              ? 'bg-purple-600 text-white hover:bg-purple-500'
+                              : 'bg-fuchsia-600 text-white hover:bg-fuchsia-500'
                     : 'bg-slate-800/80 text-slate-400 cursor-not-allowed'
                 }`}
               >
-                {isMedic ? (
+                {isMedic || isGuardian ? (
                   <Shield className="h-3.5 w-3.5" />
+                ) : isScientist ? (
+                  <Activity className="h-3.5 w-3.5" />
+                ) : isDetective ? (
+                  <Search className="h-3.5 w-3.5" />
+                ) : isPhantom ? (
+                  <Ghost className="h-3.5 w-3.5" />
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" />
                 )}
                 <span className="font-mono-num">
                   {hud.abilityCooldown > 0
-                    ? `${isMedic ? 'Shield' : 'Shift'} (${Math.ceil(hud.abilityCooldown)}s)`
+                    ? `${
+                        isMedic
+                          ? 'Shield'
+                          : isGuardian
+                            ? 'Barrier'
+                            : isScientist
+                              ? 'Vitals'
+                              : isDetective
+                                ? 'Inspect'
+                                : isPhantom
+                                  ? 'Vanish'
+                                  : 'Shift'
+                      } (${Math.ceil(hud.abilityCooldown)}s)`
                     : isMedic
                       ? 'Shield Ally [Q]'
-                      : hud.prompts.nearestSpecialTarget
-                        ? `Morph: ${hud.prompts.nearestSpecialTarget.name} [Q]`
-                        : 'Disguise [Q]'}
+                      : isGuardian
+                        ? 'Barrier [Q]'
+                        : isScientist
+                          ? 'Vitals [Q]'
+                          : isDetective
+                            ? 'Inspect [Q]'
+                            : isPhantom
+                              ? 'Vanish [Q]'
+                              : hud.prompts.nearestSpecialTarget
+                                ? `Morph: ${hud.prompts.nearestSpecialTarget.name} [Q]`
+                                : 'Morph [Q]'}
                 </span>
               </button>
             )}
